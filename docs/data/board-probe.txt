@@ -1,0 +1,15 @@
+Linux localhost 4.19.232-ab48 #40 SMP PREEMPT Fri Jul 24 14:17:03 CST 2026 aarch64
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+4
+MemTotal:        3984908 kB
+rockchip,rk3566-rk817-tablet
+rockchip,rk3566
+bus-npu
+bus-npu-opp-table
+npu-opp-table
+npu@fde40000
+ls: /dev/rknpu*: No such file or directory
+librknnrt version: 1.1.0 (8a9d6f66@2021-08-19T15:04:49)
+soc-thermal
+40000
