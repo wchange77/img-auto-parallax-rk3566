@@ -8,6 +8,7 @@ import android.view.WindowManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.view.KeyEvent;
 
 /**
  * RK3566 viewer: a fullscreen WebView showing the gallery.
@@ -48,7 +49,7 @@ public class MainActivity extends Activity {
         if (getIntent() != null && getIntent().hasExtra("url"))
             web.loadUrl(getIntent().getStringExtra("url"));
         else
-            web.loadUrl("file:///android_asset/gallery/index.html?auto=1");
+            web.loadUrl("file:///android_asset/gallery/index.html");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
@@ -56,8 +57,38 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        // The board is a TV-ish tablet: the remote sends DPAD keys, and a WebView that never
+        // gets focus silently swallows them. Forward them to the page ourselves.
+        web.setFocusable(true);
+        web.setFocusableInTouchMode(true);
+        web.requestFocus();
         setContentView(web);
         WebView.setWebContentsDebuggingEnabled(true);
+    }
+
+    private void run(String js) {
+        if (web != null)
+            web.evaluateJavascript(js, null);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() != KeyEvent.ACTION_DOWN)
+            return super.dispatchKeyEvent(event);
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                run("window.__gallery && window.__gallery.step(1)");
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                run("window.__gallery && window.__gallery.step(-1)");
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+                run("window.__gallery && window.__gallery.toggleDepth()");
+                return true;
+            default:
+                return super.dispatchKeyEvent(event);
+        }
     }
 
     @Override

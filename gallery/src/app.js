@@ -146,7 +146,8 @@ class Gallery {
     this.hole = HOLE
     this.snap = SNAP
     this.view = params.get('view') === 'depth' ? 1 : 0
-    this.auto = !SHOT && FORCED_PX === null && params.get('auto') !== '0'
+    // advance only when asked: autoplay is opt-in (?auto=1 or the space bar)
+    this.auto = params.get('auto') === '1'
     this.autoTimer = 0
     this.time = 0
     this.frames = 0
@@ -226,6 +227,17 @@ class Gallery {
         this.strength = clamp(this.strength * (e.key === ']' ? 1.15 : 1 / 1.15), 0.005, 0.2)
       }
     })
+    // touch / mouse: tap the left or right third of the screen to step (works on the board
+    // where there is no keyboard and the only input is a remote or a finger)
+    window.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'mouse')
+        return
+      const x = e.clientX / window.innerWidth
+      if (x < 0.33)
+        this.step(-1)
+      else if (x > 0.67)
+        this.step(1)
+    })
     window.addEventListener('wheel', (e) => {
       if (Math.abs(e.deltaY) < 12 && Math.abs(e.deltaX) < 12)
         return
@@ -234,6 +246,20 @@ class Gallery {
       this.target += dir
       this.kick(dir)
     }, { passive: true })
+  }
+
+  /** Advance by `dir` cards. Exposed so the Android shell can drive it from DPAD keys. */
+  step(dir) {
+    this.auto = false
+    this.target += dir
+    this.kick(dir)
+    return this.index
+  }
+
+  /** Toggle the nearness debug view (mapped to DPAD centre on the board). */
+  toggleDepth() {
+    this.view = this.view > 0.5 ? 0 : 1
+    return this.view
   }
 
   kick(dir) {
