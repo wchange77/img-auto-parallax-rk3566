@@ -1,14 +1,28 @@
 {
-  "name": "img-parallax-rk3566",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "name": "img-auto-parallax-rk3566",
+  "version": "0.2.0",
+  "description": "深度模型拆解 + RK3566 可行性评估 + 无限画布视差照片浏览器（WebGL2 / GLES3）",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "repository": "github:wchange77/img-auto-parallax-rk3566",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node tools/verify_layout.mjs",
+    "serve": "python3 -m http.server 8787",
+    "photos": "bash tools/fetch_photos.sh",
+    "depth": "node tools/batch_depth.mjs 518 256",
+    "manifest": "node tools/build_manifest.mjs",
+    "shot": "node tools/shot.mjs --live",
+    "gif": "node tools/make_gif.mjs"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "depth-estimation",
+    "parallax",
+    "webgl2",
+    "gles3",
+    "rk3566",
+    "onnx"
+  ],
   "dependencies": {
     "jpeg-js": "^0.4.4",
     "onnxruntime-node": "^1.31.1",

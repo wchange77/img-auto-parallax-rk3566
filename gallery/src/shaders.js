@@ -73,11 +73,11 @@ void main() {
   outColor = vec4(v, 0.0, 0.0, 1.0);
 }`
 
-/** Occlusion-edge sharpening: snap ramp pixels to the local extreme, grow the near side. */
+/** Occlusion-edge sharpening. Input is the CLOSED nearness (dilate+erode), matching upstream:
+ *  it snaps ramp pixels to the local extreme and grows the near side by `grow` px. */
 export const FS_SHARPEN = `#version 300 es
 precision highp float;
-uniform sampler2D uNear;     // nearness before closing
-uniform sampler2D uClosed;   // nearness after closing
+uniform sampler2D uSrc;      // nearness after morphological closing
 uniform vec2 uSize;
 uniform int uGrow;
 out vec4 outColor;
@@ -88,7 +88,7 @@ const float THRESHOLD = 0.15;
 const float NEAR_BIAS = 0.3;
 
 float at(vec2 p) {
-  return texture(uNear, clamp(p, vec2(0.5), uSize - 0.5) / uSize).r;
+  return texture(uSrc, clamp(p, vec2(0.5), uSize - 0.5) / uSize).r;
 }
 
 void main() {
@@ -196,20 +196,25 @@ vec3 holeColour(vec2 s, float bg, vec2 o) {
 void main() {
   if (vUV.x < 0.0 || vUV.x > 1.0 || vUV.y < 0.0 || vUV.y > 1.0) discard;
 
+  // vUV is the card quad (y up, GL style); uv is the texture space (y down, image style).
+  // Textures are uploaded unflipped and sampled through this single flip, so colour and
+  // nearness always agree whatever the driver does with UNPACK_FLIP_Y_WEBGL.
+  vec2 uv = vec2(vUV.x, 1.0 - vUV.y);
+
   vec3 rgb;
   if (uView > 0.5) {
-    rgb = vec3(nearness(vUV));
+    rgb = vec3(nearness(uv));
   } else if (uHasDepth < 0.5) {
-    rgb = colour(vUV);
+    rgb = colour(uv);
   } else {
-    vec2 o = uPointer * uStrength * vec2(uTexSize.y / uTexSize.x, 1.0);
+    vec2 o = vec2(uPointer.x, -uPointer.y) * uStrength * vec2(uTexSize.y / uTexSize.x, 1.0);
     float shiftPx = length(o * uTexSize);
     if (shiftPx < 0.01) {
-      rgb = colour(vUV);
+      rgb = colour(uv);
     } else {
       float stepsF = clamp(ceil(shiftPx), 4.0, float(MAX_STEPS));
       int steps = int(stepsF);
-      vec2 prevS = vUV - o * (1.0 - uFocus);
+      vec2 prevS = uv - o * (1.0 - uFocus);
       float prevN = nearness(prevS);
       float prevDiff = prevN - 1.0;
       bool done = false;
@@ -218,7 +223,7 @@ void main() {
         for (int i = 1; i <= MAX_STEPS; ++i) {
           if (i > steps) break;
           float h = 1.0 - float(i) / stepsF;
-          vec2 s = vUV - o * (h - uFocus);
+          vec2 s = uv - o * (h - uFocus);
           float n = nearness(s);
           float diff = n - h;
           if (diff >= 0.0) {

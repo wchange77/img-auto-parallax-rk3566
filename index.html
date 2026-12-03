@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>无限画布 · 视差照片浏览器</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="0; url=./gallery/">
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0c0f; color: #f2f4f8;
+    font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif; }
+  main { display: grid; place-items: center; height: 100%; text-align: center; }
+  a { color: #7ee0c0; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  p { margin: 6px 0; color: rgba(242,244,248,.55); }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <p style="color:#f2f4f8;font-size:15px">无限画布 · 视差照片浏览器</p>
+    <p>正在进入 demo … 若没有自动跳转，点 <a href="./gallery/">这里</a></p>
+    <p style="margin-top:22px;font-size:11.5px;color:rgba(242,244,248,.35)">
+      ← → 滑动 · 空格 自动 · D 深度视图　　拆解自 antfu/img-auto-parallax
+    </p>
+  </div>
+</main>
+<script>location.replace('./gallery/')</script>
+</body>
+</html>

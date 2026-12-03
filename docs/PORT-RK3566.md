@@ -43,7 +43,11 @@ node tools/run_depth.mjs --image photos/a.jpg --out assets/a.depth.png
 ### 1.2 板上推理管线（GLES 3.20 compute）
 
 输入：`colourTex`（RGBA8，显示分辨率）、`depthTexLow`（R8，模型输出尺寸，8bit 灰度）。
-输出：`nearnessTex`（R16F，显示分辨率），交给 warp。
+输出：`nearnessTex`（显示分辨率），交给 warp。
+
+> GLSL ES 3.20 的 `image2D` 没有 `r16f` 这个格式：可写的 image 格式只有 `rgba32f / rgba16f / r32f / rgba8 …`。
+> 所以近景图统一用 **`rgba16f`**（只写 `.r`），或者 `r32f`；尺寸一律用普通 `uniform uvec2` 传，
+> `layout(binding=…)` 只对 sampler / image 这类不透明类型有效。
 
 **(1) 8bit 灰度 → 0..1 nearness（等价 `normalize-depth.wgsl` 的自动范围分支已在上游做完，这里只反量化）**
 
@@ -51,7 +55,7 @@ node tools/run_depth.mjs --image photos/a.jpg --out assets/a.depth.png
 #version 320 es
 precision highp float;
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(r16f, binding = 0) writeonly uniform image2D uOut;
+layout(rgba16f, binding = 0) writeonly uniform highp image2D uOut;   // ES 3.20 没有 r16f image 格式
 layout(binding = 1) uniform sampler2D uLow;   // R8, near = bright
 layout(binding = 2) uniform uvec2 uLowSize;
 
@@ -69,10 +73,10 @@ void main() {
 #version 320 es
 precision highp float;
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(r16f, binding = 0) writeonly uniform image2D uHigh;
-layout(binding = 1) readonly uniform image2D uLow;    // R16F nearness
-layout(binding = 2) readonly uniform image2D uColour; // RGBA8 guide
-layout(binding = 3) uniform uvec2 uLowSize, uHighSize;
+layout(rgba16f, binding = 0) writeonly uniform highp image2D uHigh;   // 只写 .r
+layout(binding = 1) readonly uniform highp image2D uLow;   // rgba16f nearness（读 .r）
+layout(binding = 2) readonly uniform highp image2D uColour; // rgba8 guide
+uniform uvec2 uLowSize, uHighSize;   // 普通 uniform，不能带 layout(binding)
 
 const int   RADIUS = 2;
 const float SIGMA_SPACE = 1.0;
@@ -178,7 +182,7 @@ build-host/tools/onnx/onnx2ncnn student.onnx student.param student.bin
 注意：
 - **先固定 shape**（RK3566 上动态 shape 会反复 alloc，直接吃掉 10–20 ms）。
 - 显式 `-DNCNN_VULKAN=OFF`：这块板 Vulkan/ncnn 实测没有收益（见 `rk-2d3d-research/reference.md`）。
-- int8：本机微基准 int8 dotprod 27–32 GMAC/s（fp32 的 15 倍），但 ncnn int8 在这块板上实测没赚到（层太碎、内存带宽 1.9 GB/s 拖后腿）。要试就在 **224×128 输入 + 全 conv 的小学生** 上试，别在 ViT 上试。
+- int8：重新校验后的微基准是 int8 sdot **8.8 GMAC/s**（fp32 GEMM 1.7–2.4 GFLOPS 的 4–7 倍），而 ncnn int8 在这块板上实测没赚到（层太碎、带宽受限）。要试就在 **224×128 输入 + 全 conv 的小学生** 上试，别在 ViT 上试。
 
 ### 2.3 板上调用骨架（与现有 `rk3566-2d3d` 管线一致的写法）
 
@@ -236,7 +240,7 @@ ex.extract("out0", out);          // 1×128×224 相对深度
    rknn.build(do_quantization=True, dataset='calib.txt')  # 200–500 张同域图
    rknn.export_rknn('da_v2_small_518x350_rk3566.rknn')
    ```
-3. **预期**：0.8 TOPS INT8 纸面下 FastDepth（9.9 GMAC）≈25 ms、DA-V2（31 GMAC）≈78 ms；实际按 20–30% 利用率 → **100–400 ms**，且 ViT 量化掉点明显（LayerNorm/Softmax/attention 在 RKNPU2 上效率差）。
+3. **预期**：0.8 TOPS INT8 纸面下 FastDepth（0.598 GMAC）≈1.5 ms、DA-V2（31 GMAC）≈78 ms；实际按 20–30% 利用率 → **5–20 ms（FastDepth）/ 260–390 ms（DA-V2）**，且 ViT 量化掉点明显（LayerNorm/Softmax/attention 在 RKNPU2 上效率差）。
 4. 结论：**不值得**。同样的工程投入放到方案 B 的小模型蒸馏上，收益更确定。
 
 ---

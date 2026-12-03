@@ -19,7 +19,9 @@ export function createContext(canvas) {
   })
   if (!gl)
     throw new Error('WebGL2 unavailable')
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+  // Row order: every texture source is flipped once, when its ImageBitmap is decoded
+  // (`imageOrientation: 'flipY'`), so canvas and bitmap uploads agree. Never flip at upload.
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE)
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   gl.disable(gl.DEPTH_TEST)
@@ -51,6 +53,7 @@ export function createProgram(gl, vertSrc, fragSrc, label = 'program') {
   gl.deleteShader(fs)
 
   const uniforms = new Map()
+  const missingUniforms = new Set()
   const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS)
   for (let i = 0; i < n; i++) {
     const info = gl.getActiveUniform(prog, i)
@@ -67,7 +70,13 @@ export function createProgram(gl, vertSrc, fragSrc, label = 'program') {
     },
     set(name, value) {
       const u = uniforms.get(name)
-      if (!u) return this
+      if (!u) {
+        if (!missingUniforms.has(name)) {
+          missingUniforms.add(name)
+          console.warn(`[${label}] uniform "${name}" not present in the linked program`)
+        }
+        return this
+      }
       const loc = u.loc
       switch (u.type) {
         case gl.FLOAT: gl.uniform1f(loc, value); break

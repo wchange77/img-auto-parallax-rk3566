@@ -12,7 +12,7 @@
 |---|---|---|
 | **模型能不能拆** | 没有保护：权重就是明文 ONNX（DA-V2-S = Apache-2.0，FastDepth = MIT），sha256 与上游 NOTICE 一致。真正要还原的是前后处理 | [docs/REPORT.md](docs/REPORT.md) §1–2 |
 | **拆完能不能跑** | 能。本机 ONNX Runtime 直接跑 `q4f16`，输出与官方预计算图 **Pearson 0.9982 / MAE 3.21/255** | [tools/run_depth.mjs](tools/run_depth.mjs) |
-| **RK3566 行不行** | 预计算深度 + 板上纯渲染 = **可以实时**；板上实时跑这两个模型 = **不行**（DA-V2-S 518×350 ≈ 31 GMAC → 7 s 量级；FastDepth 9.9 GMAC → 2.3 s 量级）；这块板 **没有 NPU 驱动**（无 `/dev/rknpu`，`librknnrt` 还是 2021 年的 1.1.0） | [docs/REPORT.md](docs/REPORT.md) §3–4，[docs/PORT-RK3566.md](docs/PORT-RK3566.md) |
+| **RK3566 行不行** | 预计算深度 + 板上纯渲染 = **实测 1920×1080 稳 50–53 fps**；DA-V2-S 518×350 ≈ 31 GMAC → 7 s 量级（不行）；FastDepth 只有 **0.598 GMAC → 0.14 s**（约 7 fps，与本项目在用的 MNv3-L 学生同级）；这块板 **没有 NPU 驱动**（无 `/dev/rknpu`，`librknnrt` 还是 2021 年的 1.1.0） | [docs/REPORT.md](docs/REPORT.md) §3–4，[docs/PORT-RK3566.md](docs/PORT-RK3566.md) |
 
 ## 跑起来（本地）
 
@@ -32,6 +32,20 @@ open http://127.0.0.1:8787/
 - <kbd>[</kbd> <kbd>]</kbd> 调视差强度
 - 鼠标移动 → 视差方向；滚轮 → 翻页
 
+![RK3566 上的实际画面](docs/images/board-rk3566.jpg)
+
+*上面这张是 RK3566（1920×1080 / DPR 2，Mali-G52）通过 `android/` 里的 12 KB WebView 壳跑同一份代码：`WebGL 2.0 / GLES 3.0`、R16F 帧缓冲、3 张卡片同屏、warp 28 步，**稳定 50–53 fps**。*
+
+## 三种入口
+
+| 入口 | 跑什么 | 怎么跑 |
+|---|---|---|
+| **浏览器 demo** | `gallery/index.html` + `gallery/src/*.js`（WebGL2，无框架） | `python3 -m http.server 8787 --directory gallery`，开 <http://127.0.0.1:8787/>；或直接 `npm run serve` |
+| **离线工具** | `tools/*.mjs`：批量算深度、生成 manifest、截图/GIF；`tools/bench.c` + `tools/latency_estimate.py` 做板上算力与延迟换算 | `npm i && npm run depth && npm run manifest`（`npm test` 跑布局不变量） |
+| **板端** | `android/`（WebView 壳，`./android/build.sh` 出 12 KB APK）+ `docs/PORT-RK3566.md`（GLES 移植手册） | `adb reverse tcp:8787 tcp:8787 && adb install -r android/build/parallax-viewer.apk` |
+
+`src/` 是上游 v0.3.2 的源码快照（只读、不参与构建，见 [src/NOTICE.md](src/NOTICE.md)），给报告和移植手册做可追溯引用。
+
 ## 整体结构
 
 ```
@@ -47,7 +61,10 @@ tools/
   bench.c               RK3566 板上 NEON 微基准（fp32 GEMM / int8 sdot / 带宽）
   latency_estimate.py   用板上实测吞吐换算各模型延迟
   flopcount*.py         ONNX 参数量 / MAC 统计
+  onnx_conv_stats.py    按 group 属性统计 Conv MAC（不依赖 onnx 包）
+  verify_layout.mjs     布局不变量测试（回绕、竖图、单图清单、整圈无漂移）
   shot.mjs / make_gif.mjs  Playwright 截图与 GIF（用系统 Chrome，不下载浏览器）
+android/                RK3566 WebView 壳（aapt2 + d8 + apksigner，无 Gradle）
 docs/
   REPORT.md             拆解 + RK3566 可行性评估（完整数据）
   PORT-RK3566.md        移植手册：GLES 3.2 compute、ncnn/rknn、预算表、踩坑
@@ -68,17 +85,17 @@ node tools/build_manifest.mjs                  # → gallery/manifest.json
 
 | 项目 | 1 线程 | 2 线程 | 4 线程 |
 |---|---|---|---|
-| fp32 GEMM | 1.65–1.86 GFLOPS | 2.59–3.36 | 4.17–4.64 |
-| int8 sdot GEMM | 27–32 GMAC/s | — | — |
-| memcpy | 1.8–1.9 GB/s | — | — |
+| fp32 GEMM（结果已对拍） | 1.7–2.4 GFLOPS | 2.5–4.1 | 3.9–6.8 |
+| int8 sdot GEMM | 8.8 GMAC/s | — | — |
+| memcpy | 5.5–6.0 GB/s | — | — |
 
 换算基准：ncnn 小 conv 网在这块板上 ≈ **4.3 GMAC/s 单线程**（本项目 MNv3-L 384×384 / 150 ms 实测反推）。
 
 | 模型 | GMAC | 1T | 4T | int8 |
 |---|---|---|---|---|
-| FastDepth 320×256 | 9.89 | 2.3 s | 1.4 s | 0.49 s |
+| FastDepth 320×256 | 0.598 | 0.14 s | 0.09 s | 0.07 s |
 | DA-V2-S 224×154 | 4.57 | 1.06 s | 0.65 s | 0.23 s |
-| DA-V2-S 518×350 | 31.1 | 7.2 s | 4.4 s | 1.6 s |
+| DA-V2-S 518×350 | 31.1 | 7.2 s | 4.4 s | 3.5 s |
 
 所以要在这块板上实时，只能走"深度离线算、板上只做 warp（本仓库 demo 的做法）"，或者换 0.1–0.2 GMAC 的小模型（30–50 ms）。详见 [docs/PORT-RK3566.md](docs/PORT-RK3566.md)。
 

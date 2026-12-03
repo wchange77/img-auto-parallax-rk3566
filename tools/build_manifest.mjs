@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Build gallery/manifest.json: photo + depth sizes, curated order.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
 
-const ROOT = new URL('..', import.meta.url).pathname
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const PHOTOS = join(ROOT, 'gallery/photos')
 const DEPTHS = join(ROOT, 'gallery/depths')
 

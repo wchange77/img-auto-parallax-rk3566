@@ -3,14 +3,15 @@
 // Same pipeline as tools/run_depth.mjs (Depth Anything V2 Small, q4f16, 518 long side,
 // multiple-of-14 input, ImageNet norm, auto-range nearness, 128 gray levels).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import * as ort from 'onnxruntime-node'
 import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
 
 const mean = [0.485, 0.456, 0.406]
 const std = [0.229, 0.224, 0.225]
-const ROOT = new URL('..', import.meta.url).pathname
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const PHOTOS = join(ROOT, 'gallery/photos')
 const DEPTHS = join(ROOT, 'gallery/depths')
 const MODEL = join(ROOT, 'models/depth-anything-v2-small-q4f16.onnx')
@@ -53,7 +54,7 @@ let done = 0
 const t0 = performance.now()
 
 for (const f of files) {
-  const out = join(DEPTHS, basename(f, '.jpg') + '.depth.png')
+  const out = join(DEPTHS, basename(f, extname(f)) + '.depth.png')
   const img = jpeg.decode(readFileSync(join(PHOTOS, f)), { useTArray: true, formatAsRGBA: true })
   const scale = RES / Math.max(img.width, img.height)
   const snap = v => Math.max(14, Math.round((v * scale) / 14) * 14)

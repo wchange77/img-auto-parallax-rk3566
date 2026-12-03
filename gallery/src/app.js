@@ -1,38 +1,57 @@
 import { FS_JBU, FS_MORPH, FS_SHARPEN, FS_WARP, VERT_CARD } from './shaders.js'
 import { VERT_FULLSCREEN, createContext, createProgram, createTexture, createTarget, pickNearFormat } from './webgl.js'
+import { cardSize, layoutFor, ringDelta } from './layout.js'
+
+/* ------------------------------------------------------------------ config */
 
 const params = new URLSearchParams(location.search)
-const START = Number(params.get('i') ?? 0)
-const FORCED_PX = params.get('px') === null ? null : Number(params.get('px'))
-const FORCED_PY = params.get('py') === null ? null : Number(params.get('py'))
-const FORCED_VIEW = params.get('view') === 'depth'
-const START_STRENGTH = Number(params.get('strength') ?? 0.03)
-const SHOT = params.get('shot') === '1'
-const START_FOCUS = Number(params.get('focus') ?? 0.35)
-const HOLE = params.get('hole') === '0' ? 0 : 1
-const SNAP = params.get('snap') !== '0'   // occlusion-edge sharpening pass
-const JUMP = Number(params.get('jump') ?? 0.08)
-const AUTOPLAY = !SHOT && FORCED_PX === null && params.get('auto') !== '0'
+const num = (name, dflt) => {
+  const raw = params.get(name)
+  if (raw === null || raw === '')
+    return dflt
+  const v = Number(raw)
+  return Number.isFinite(v) ? v : dflt
+}
 
-// how many photos keep their GPU textures alive (colour + nearness, ~5 MB each at 1240 px)
-const MAX_PREPARED = 12
-const MAX_TEX = 1600   // clamp on the prepared colour/nearness textures (device px)
-const GUTTER = 44    // px between two neighbouring cards
-const BOX_W = 0.78
-const BOX_H = 0.72
+const SHOT = params.get('shot') === '1'
+const DIAG = params.get('diag') === '1' || SHOT
+const FORCED_PX = params.get('px') === null ? null : num('px', 0)
+const FORCED_PY = params.get('py') === null ? null : num('py', 0)
+const START_STRENGTH = num('strength', 0.03)
+const START_FOCUS = num('focus', 0.35)
+const START_JUMP = num('jump', 0.08)
+const HOLE = params.get('hole') !== '0'
+const SNAP = params.get('snap') !== '0'
+
+const MAX_PREPARED = 12 // cards keeping colour + nearness textures on the GPU
+const MAX_BITMAPS = 18 // decoded ImageBitmaps kept for re-preparing
+const MAX_TEX = 1600 // clamp for the prepared textures (device px)
+const GUTTER = 44 // px between neighbouring cards
+const BOX = { w: 0.78, h: 0.72 }
+const AUTOPLAY_MS = 2600
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
-const smoothstep = (a, b, x) => {
-  const t = clamp((x - a) / (b - a), 0, 1)
-  return t * t * (3 - 2 * t)
-}
-const ringDelta = (i, cam, n) => {
-  let d = (i - cam) % n
-  if (d > n / 2) d -= n
-  if (d < -n / 2) d += n
-  return d
-}
 const wrapIndex = (i, n) => ((i % n) + n) % n
+
+/* ------------------------------------------------------------ error surface */
+
+function surfaceError(label, err) {
+  const text = `${label}: ${(err && err.stack) || err}`
+  console.error(text)
+  let el = document.getElementById('errbox')
+  if (!el) {
+    el = document.createElement('pre')
+    el.id = 'errbox'
+    el.style.cssText = 'position:fixed;left:16px;right:16px;top:56px;z-index:99;margin:0;padding:12px;'
+      + 'background:rgba(120,0,0,.88);color:#fff;font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;border-radius:8px'
+    document.body.appendChild(el)
+  }
+  el.textContent = `${el.textContent}${text}\n`
+  document.body.dataset.state = 'error'
+}
+
+window.addEventListener('error', e => surfaceError('error', e.error || e.message))
+window.addEventListener('unhandledrejection', e => surfaceError('rejection', e.reason))
 
 const hud = {
   counter: document.getElementById('counter'),
@@ -40,15 +59,37 @@ const hud = {
   fps: document.getElementById('fps'),
 }
 
+async function loadBitmap(url) {
+  const res = await fetch(url)
+  if (!res.ok)
+    throw new Error(`${url}: HTTP ${res.status}`)
+  const blob = await res.blob()
+  // one flip policy for every texture source: flip while decoding, not at upload time
+  return createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+}
+
+/* -------------------------------------------------------------------- gallery */
+
 class Gallery {
   constructor(canvas, items) {
     this.canvas = canvas
-    this.gl = createContext(canvas)
-    this.nearFormat = pickNearFormat(this.gl)
-    this.items = items.map(it => ({ ...it, state: 'idle', colorTex: null, near: null, lastUsed: 0 }))
+    this.items = items.map(it => ({
+      ...it,
+      colorTex: null,
+      near: null,
+      texW: 0,
+      texH: 0,
+      photoBmp: null,
+      depthBmp: null,
+      assetsReady: false,   // both attempts finished: only then may prepare() run
+      depthMissing: false,
+      loading: false,
+      preparing: false,
+      fails: 0,
+      lastUsed: 0,
+    }))
     this.n = this.items.length
-
-    this.index = wrapIndex(START, this.n)
+    this.index = clamp(Math.round(num('i', 0)), 0, Math.max(0, this.n - 1))
     this.cam = this.index
     this.target = this.index
     this.pointer = { x: 0, y: 0 }
@@ -56,39 +97,42 @@ class Gallery {
     this.mouse = { x: 0.5, y: 0.5, active: false }
     this.strength = START_STRENGTH
     this.focus = START_FOCUS
+    this.jump = START_JUMP
     this.hole = HOLE
     this.snap = SNAP
-    this.jump = JUMP
-    this.view = FORCED_VIEW ? 1 : 0
-    this.auto = AUTOPLAY
+    this.view = params.get('view') === 'depth' ? 1 : 0
+    this.auto = !SHOT && FORCED_PX === null && params.get('auto') !== '0'
     this.autoTimer = 0
     this.time = 0
-    this.fpsAvg = 60
-    this.prepQueue = []
-    this.ready = 0
+    this.frames = 0
+    this.fps = 60
+    this.prepQueue = new Set()
+    this.budget = 1
+    this.diag = null
+    this.bench = { seconds: num('bench', 0), samples: [] }
 
-    document.body.dataset.stage = 'ctor'
+    document.body.dataset.state = 'boot'
+    this.gl = createContext(canvas)
+    this.nearFormat = pickNearFormat(this.gl)
     this.initGL()
-    document.body.dataset.stage = 'gl-ok'
     this.bindInput()
     this.resize()
+    if (DIAG)
+      this.initDiag()
+    document.body.dataset.state = 'running'
 
-    this.prev = performance.now()
     if (SHOT) {
-      // deterministic frame for headless screenshots: wait for the target photo, then render once
       this.pointer = { x: FORCED_PX ?? 0, y: FORCED_PY ?? 0 }
       this.pointerTarget = { ...this.pointer }
-      this.strength = START_STRENGTH
-    this.focus = START_FOCUS
-    this.hole = HOLE
-    this.snap = SNAP
-    this.jump = JUMP
       this.bootShot()
     }
     else {
+      this.prev = performance.now()
       requestAnimationFrame(t => this.frame(t))
     }
   }
+
+  /* ------------------------------------------------------------------- setup */
 
   initGL() {
     const gl = this.gl
@@ -102,7 +146,7 @@ class Gallery {
     gl.disable(gl.DEPTH_TEST)
     gl.disable(gl.CULL_FACE)
     gl.clearColor(0.043, 0.047, 0.055, 1)
-    hud.meta.textContent = `${this.n} 张 · 深度预计算 518px · ${this.nearFormat.float ? 'R16F' : 'RGBA8'} 近景图 · WebGL2`
+    hud.meta.textContent = `${this.n} 张 · 深度 518px · ${this.nearFormat.float ? 'R16F' : 'RGBA8'} · ${gl.getParameter(gl.VERSION)}`
   }
 
   bindInput() {
@@ -111,7 +155,8 @@ class Gallery {
       this.mouse.x = e.clientX / window.innerWidth
       this.mouse.y = e.clientY / window.innerHeight
       this.mouse.active = true
-      if (FORCED_PX !== null) return
+      if (FORCED_PX !== null)
+        return
       this.pointerTarget.x = clamp((this.mouse.x * 2 - 1) * 0.9, -1, 1)
       this.pointerTarget.y = clamp((1 - this.mouse.y * 2) * 0.9, -1, 1)
     })
@@ -135,7 +180,8 @@ class Gallery {
       }
     })
     window.addEventListener('wheel', (e) => {
-      if (Math.abs(e.deltaY) < 12 && Math.abs(e.deltaX) < 12) return
+      if (Math.abs(e.deltaY) < 12 && Math.abs(e.deltaX) < 12)
+        return
       const dir = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? Math.sign(e.deltaX) : Math.sign(e.deltaY)
       this.auto = false
       this.target += dir
@@ -144,76 +190,188 @@ class Gallery {
   }
 
   kick(dir) {
-    // a shove in the travel direction, so paging itself shows the parallax
     this.pointerTarget.x = clamp(this.pointerTarget.x + dir * 0.55, -1, 1)
     this.pointer.x = clamp(this.pointer.x + dir * 0.35, -1, 1)
   }
 
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const w = Math.round(this.canvas.clientWidth * dpr)
-    const h = Math.round(this.canvas.clientHeight * dpr)
+    const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr))
+    const h = Math.max(1, Math.round(this.canvas.clientHeight * dpr))
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w
       this.canvas.height = h
+      // textures were prepared for the old card size: let them re-prepare lazily
+      if (this.scaleRatio(w) > 1.25)
+        this.invalidateTextures()
     }
     this.W = w
     this.H = h
   }
 
-  /* ---------- asset loading ---------- */
+  scaleRatio(w) {
+    return this.W ? Math.max(w / this.W, this.W / w) : 1
+  }
 
-  async load(i) {
+  invalidateTextures() {
+    for (const it of this.items) {
+      if (it.state === 'ready' && it.texW) {
+        this.dropTextures(it)
+        it.state = it.photoBmp ? 'assets' : 'idle'
+        if (it.photoBmp)
+          this.prepQueue.add(this.items.indexOf(it))
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------- viewport math */
+
+  sizeOf(slot) {
+    const it = this.items[wrapIndex(slot, this.n)]
+    return cardSize(it, { w: this.W, h: this.H }, BOX)
+  }
+
+  layout(slot) {
+    return layoutFor({
+      cam: this.cam,
+      slot,
+      n: this.n,
+      viewport: { w: this.W, h: this.H },
+      gutter: GUTTER,
+      sizeOf: s => this.sizeOf(s),
+    })
+  }
+
+  /* ----------------------------------------------------------- asset lifecycle */
+
+  request(slot, radius = 2) {
+    const centre = wrapIndex(Math.round(this.cam), this.n)
+    const order = [centre]
+    for (let k = 1; k <= radius; k++)
+      order.push(centre + k, centre - k)
+    for (const s of order) {
+      const i = wrapIndex(s, this.n)
+      const it = this.items[i]
+      if (it.fails >= 2)
+        continue
+      if (it.colorTex) {
+        it.lastUsed = this.time
+        continue
+      }
+      if (it.assetsReady) {
+        this.prepQueue.add(i)
+        continue
+      }
+      this.download(i)
+    }
+  }
+
+  async download(i) {
     const it = this.items[i]
-    if (it.state !== 'idle') return
-    it.state = 'loading'
+    if (it.loading || it.photoBmp || it.fails >= 2)
+      return
+    it.loading = true
     try {
-      document.body.dataset.loading = it.name
-      const [photo, depth] = await Promise.all([bitmap(it.photo), bitmap(it.depth)])
-      document.body.dataset.loaded = String(Number(document.body.dataset.loaded || 0) + 1)
-      it.photoBmp = photo
-      it.depthBmp = depth
-      it.state = 'assets'
-      // prepare at the size the card is actually drawn: 1 texel = 1 device pixel,
-      // so the warp samples without minification aliasing (that aliasing reads as hatching)
-      const disp = this.cardSize(it)
-      it.tw = Math.max(2, Math.min(MAX_TEX, Math.round(disp.w), it.w))
-      it.th = Math.max(2, Math.min(MAX_TEX, Math.round(disp.h), it.h))
-      this.prepQueue.push(i)
+      it.photoBmp = await loadBitmap(it.photo)
+      try {
+        it.depthBmp = await loadBitmap(it.depth)
+      }
+      catch (err) {
+        it.depthMissing = true
+        console.warn(`depth missing for ${it.name}: ${err.message}`)
+      }
+      it.assetsReady = true
+      this.prepQueue.add(i)
     }
     catch (err) {
-      it.state = 'idle'
-      console.warn('load failed', it.photo, err)
+      it.fails += 1
+      console.warn(`photo failed (${it.fails}) ${it.photo}: ${err.message}`)
+    }
+    finally {
+      it.loading = false
     }
   }
 
-  requestNearby(center, radius = 3) {
-    const order = [center]
-    for (let k = 1; k <= radius; k++) order.push(center + k, center - k)
-    for (const i of order) this.load(wrapIndex(i, this.n))
+  async prepare(i) {
+    const it = this.items[i]
+    if (it.preparing || it.colorTex || !it.assetsReady || !it.photoBmp)
+      return
+    it.preparing = true
+    const gl = this.gl
+    const temps = []
+    try {
+      const { w: cw, h: ch } = cardSize(it, { w: this.W, h: this.H }, BOX)
+      const TW = Math.max(2, Math.round(Math.min(MAX_TEX, cw, it.w)))
+      const TH = Math.max(2, Math.round(Math.min(MAX_TEX, ch, it.h)))
+      const color = await this.makeColourTexture(it.photoBmp, TW, TH)
+      let near = null
+      if (it.depthBmp) {
+        const depth = this.makeDepthTexture(it.depthBmp)
+        temps.push(depth)
+        near = this.buildNearness(it, depth, color, TW, TH, temps)
+      }
+      it.colorTex = color
+      it.near = near
+      it.texW = TW
+      it.texH = TH
+      it.state = 'ready'
+      it.lastUsed = this.time
+      document.body.dataset.prepared = String(this.items.filter(x => x.state === 'ready').length)
+    }
+    catch (err) {
+      it.state = it.photoBmp ? 'assets' : 'idle'
+      surfaceError('prepare', err)
+    }
+    finally {
+      for (const t of temps) t.dispose ? t.dispose() : gl.deleteTexture(t)
+      it.preparing = false
+      this.evict()
+    }
   }
 
-  /* ---------- GPU prep: depth -> nearness, exactly like the WebGPU compute chain ---------- */
-
-  makeColorTexture(it) {
+  async makeColourTexture(bmp, tw, th) {
     const gl = this.gl
-    const c = new OffscreenCanvas(it.tw, it.th)
-    const ctx = c.getContext('2d')
+    const canvas = document.createElement('canvas')
+    canvas.width = tw
+    canvas.height = th
+    const ctx = canvas.getContext('2d')
     ctx.imageSmoothingEnabled = true
     ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(it.photoBmp, 0, 0, it.tw, it.th)
-    const tex = createTexture(gl, { width: it.tw, height: it.th })
-    gl.bindTexture(gl.TEXTURE_2D, tex)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c)
+    ctx.drawImage(bmp, 0, 0, tw, th)
+    const flipped = await createImageBitmap(canvas, { imageOrientation: 'flipY' })
+    const tex = createTexture(gl, { width: tw, height: th, data: flipped })
+    flipped.close()
     return tex
   }
 
-  makeDepthTexture(it) {
+  makeDepthTexture(bmp) {
+    return createTexture(this.gl, { width: bmp.width, height: bmp.height, data: bmp })
+  }
+
+  buildNearness(it, depthTex, colourTex, TW, TH, temps) {
     const gl = this.gl
-    const tex = createTexture(gl, { width: it.dw, height: it.dh })
-    gl.bindTexture(gl.TEXTURE_2D, tex)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, it.depthBmp)
-    return tex
+    const fmt = this.nearFormat
+    const near = createTarget(gl, TW, TH, fmt)
+    temps.push(near)
+    this.pass(this.progs.jbu, near, [['uLow', depthTex], ['uColor', colourTex]], {
+      uLowSize: [it.depthBmp.width, it.depthBmp.height],
+      uHighSize: [TW, TH],
+    })
+    const radius = clamp(Math.round(Math.max(TW, TH) / 512), 1, 8)
+    const grow = clamp(Math.round(Math.max(TW, TH) / 768), 1, 4)
+    const dilated = createTarget(gl, TW, TH, fmt)
+    const closed = createTarget(gl, TW, TH, fmt)
+    temps.push(dilated)
+    this.pass(this.progs.morph, dilated, [['uSrc', near.tex]], { uSize: [TW, TH], uRadius: radius, uMode: 0 })
+    // closing runs on the dilated map; the eroded result is what the sharpener consumes
+    this.pass(this.progs.morph, closed, [['uSrc', dilated.tex]], { uSize: [TW, TH], uRadius: radius, uMode: 1 })
+    if (!this.snap)
+      return closed
+    const sharp = createTarget(gl, TW, TH, fmt)
+    this.pass(this.progs.sharpen, sharp, [['uSrc', closed.tex]], { uSize: [TW, TH], uGrow: grow })
+    temps.push(sharp)
+    temps.splice(temps.indexOf(closed), 1)
+    return sharp
   }
 
   pass(prog, target, textures, uniforms) {
@@ -229,257 +387,407 @@ class Gallery {
       prog.set(name, unit)
       unit++
     }
-    for (const [k, v] of Object.entries(uniforms)) prog.set(k, v)
+    for (const [k, v] of Object.entries(uniforms))
+      prog.set(k, v)
     gl.bindVertexArray(this.vao)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
-  prepare(i) {
-    const gl = this.gl
-    const it = this.items[i]
-    if (it.state !== 'assets') return
-    const TW = it.tw
-    const TH = it.th
-    const color = this.makeColorTexture(it)
-    const depth = this.makeDepthTexture(it)
-    const near = createTarget(gl, TW, TH, this.nearFormat)
-    this.pass(this.progs.jbu, near, [['uLow', depth], ['uColor', color]], {
-      uLowSize: [it.dw, it.dh],
-      uHighSize: [TW, TH],
-    })
-    const radius = clamp(Math.round(Math.max(TW, TH) / 512), 1, 8)
-    const grow = clamp(Math.round(Math.max(TW, TH) / 768), 1, 4)
-    const a = createTarget(gl, TW, TH, this.nearFormat)
-    const b = createTarget(gl, TW, TH, this.nearFormat)
-    this.pass(this.progs.morph, a, [['uSrc', near.tex]], { uSize: [TW, TH], uRadius: radius, uMode: 0 })
-    this.pass(this.progs.morph, b, [['uSrc', a.tex]], { uSize: [TW, TH], uRadius: radius, uMode: 1 })
-    const out = createTarget(gl, TW, TH, this.nearFormat)
-    if (this.snap)
-      this.pass(this.progs.sharpen, out, [['uNear', near.tex], ['uClosed', b.tex]], { uSize: [TW, TH], uGrow: grow })
-    else
-      this.pass(this.progs.morph, out, [['uSrc', b.tex]], { uSize: [TW, TH], uRadius: 1, uMode: 0 })
-    a.dispose()
-    b.dispose()
-    near.dispose()
-    gl.deleteTexture(depth)
-    it.colorTex = color
-    it.near = out
-    it.state = 'ready'
-    it.lastUsed = this.time
-    this.ready++
-    this.evict()
+  dropTextures(it) {
+    if (it.colorTex)
+      this.gl.deleteTexture(it.colorTex)
+    if (it.near)
+      it.near.dispose()
+    it.colorTex = null
+    it.near = null
+    it.texW = 0
+    it.texH = 0
+  }
+
+  dropBitmaps(it) {
+    if (it.photoBmp)
+      it.photoBmp.close()
+    if (it.depthBmp)
+      it.depthBmp.close()
+    it.photoBmp = null
+    it.depthBmp = null
   }
 
   evict() {
     const live = this.items.filter(it => it.state === 'ready')
-    if (live.length <= MAX_PREPARED) return
-    live.sort((a, b) => a.lastUsed - b.lastUsed)
-    for (const it of live) {
-      if (live.length <= MAX_PREPARED) break
-      const i = this.items.indexOf(it)
-      if (Math.abs(ringDelta(i, this.cam, this.n)) < 1.5) continue
-      this.gl.deleteTexture(it.colorTex)
-      it.near.dispose()
-      it.colorTex = null
-      it.near = null
-      it.state = 'assets'
-      it.photoBmp = it.photoBmp // keep decoded bitmap, cheap to re-upload
-      live.pop()
-      this.ready--
+    if (live.length > MAX_PREPARED) {
+      live.sort((a, b) => a.lastUsed - b.lastUsed)
+      let count = live.length
+      for (const it of live) {
+        if (count <= MAX_PREPARED)
+          break
+        const slot = this.items.indexOf(it)
+        if (Math.abs(ringDelta(wrapIndex(Math.round(this.cam), this.n), slot, this.n)) < 2)
+          continue
+        this.dropTextures(it)
+        it.state = 'assets'
+        count--
+      }
+    }
+    const decoded = this.items.filter(it => it.photoBmp)
+    if (decoded.length > MAX_BITMAPS) {
+      decoded.sort((a, b) => a.lastUsed - b.lastUsed)
+      let count = decoded.length
+      for (const it of decoded) {
+        if (count <= MAX_BITMAPS)
+          break
+        const slot = this.items.indexOf(it)
+        if (it.state === 'ready')
+          continue
+        if (Math.abs(ringDelta(wrapIndex(Math.round(this.cam), this.n), slot, this.n)) < 2)
+          continue
+        this.dropBitmaps(it)
+        it.state = 'idle'
+        count--
+      }
     }
   }
 
   processQueue(budget) {
-    for (let k = 0; k < budget && this.prepQueue.length; k++) {
-      const i = this.prepQueue.shift()
-      if (this.items[i].state === 'assets') this.prepare(i)
+    for (const i of [...this.prepQueue]) {
+      if (budget-- <= 0)
+        break
+      this.prepQueue.delete(i)
+      const it = this.items[i]
+      if (it.state === 'ready' || !it.assetsReady)
+        continue
+      this.prepare(i)
     }
   }
 
-  /* ---------- layout + render ---------- */
-
-  cardSize(it) {
-    const s = Math.min((this.W * BOX_W) / it.w, (this.H * BOX_H) / it.h)
-    return { w: it.w * s, h: it.h * s }
-  }
-
-  // Distance between two neighbouring slots: half of each card plus a fixed gutter, so a
-  // neighbour always peeks by the same number of pixels no matter how wide the photos are.
-  pitch(a, b) {
-    return (this.cardSize(this.items[a]).w + this.cardSize(this.items[b]).w) / 2 + GUTTER
-  }
-
-  // Signed x of card i's slot centre relative to the camera slot, walking the ring.
-  slotOffset(base, i) {
-    let off = 0
-    if (i > base) {
-      for (let k = base; k < i; k++) off += this.pitch(wrapIndex(k, this.n), wrapIndex(k + 1, this.n))
-    }
-    else {
-      for (let k = i; k < base; k++) off -= this.pitch(wrapIndex(k, this.n), wrapIndex(k + 1, this.n))
-    }
-    return off
-  }
-
-  cameraOffset() {
-    const base = Math.floor(this.cam)
-    const frac = this.cam - base
-    return frac * this.pitch(wrapIndex(base, this.n), wrapIndex(base + 1, this.n))
-  }
-
-  layout(i, delta) {
-    const it = this.items[i]
-    const { w: cw, h: ch } = this.cardSize(it)
-    const base = Math.floor(this.cam)
-    const cx = this.W / 2 + this.slotOffset(base, i) - this.cameraOffset()
-    return {
-      x: cx - cw / 2,
-      y: (this.H - ch) / 2,
-      w: cw,
-      h: ch,
-      alpha: 1 - smoothstep(0.62, 1.62, Math.abs(delta)) * 0.78,
-    }
-  }
+  /* ------------------------------------------------------------------ render */
 
   render() {
     const gl = this.gl
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, this.W, this.H)
     gl.clear(gl.COLOR_BUFFER_BIT)
-
-    const visible = []
-    for (let off = -2; off <= 2; off++) {
-      const i = wrapIndex(this.index + off, this.n)
-      visible.push({ i, delta: ringDelta(i, this.cam, this.n) })
-    }
-    visible.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
-
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
     gl.enable(gl.SCISSOR_TEST)
 
+    const base = Math.floor(this.cam)
+    const visible = []
+    for (let off = -2; off <= 2; off++) {
+      const slot = base + off
+      const it = this.items[wrapIndex(slot, this.n)]
+      if (!it.colorTex)
+        continue
+      const box = this.layout(slot)
+      if (box.alpha <= 0.01 || box.x > this.W || box.x + box.w < 0)
+        continue
+      visible.push({ it, box })
+    }
+    visible.sort((a, b) => Math.abs(b.box.delta) - Math.abs(a.box.delta))
+
     const prog = this.progs.warp
-    for (const { i, delta } of visible) {
-      const it = this.items[i]
-      if (!it.colorTex) continue
-      const box = this.layout(i, delta)
-      if (box.alpha <= 0.01 || box.x > this.W || box.x + box.w < 0) continue
+    prog.use()
+    prog.set('uPointer', [this.pointer.x, this.pointer.y])
+    prog.set('uFocus', this.focus)
+    prog.set('uView', this.view)
+    prog.set('uHole', this.hole ? 1 : 0)
+    prog.set('uJump', this.jump)
+    prog.set('uViewport', [this.W, this.H])
+    for (const { it, box } of visible) {
       gl.scissor(Math.floor(box.x), Math.floor(box.y), Math.ceil(box.w), Math.ceil(box.h))
-      prog.use()
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, it.colorTex)
       prog.set('uColor', 0)
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, it.near ? it.near.tex : it.colorTex)
       prog.set('uNear', 1)
-      prog.set('uTexSize', [it.tw, it.th])
-      prog.set('uPointer', [this.pointer.x, this.pointer.y])
-      prog.set('uStrength', this.strength * (1 - Math.min(0.6, Math.abs(delta) * 0.35)))
-      prog.set('uFocus', this.focus)
-      prog.set('uHole', this.hole)
-      prog.set('uJump', this.jump)
+      prog.set('uTexSize', [it.texW, it.texH])
+      prog.set('uStrength', this.strength * (1 - Math.min(0.6, Math.abs(box.delta) * 0.35)))
       prog.set('uHasDepth', it.near ? 1 : 0)
       prog.set('uAlpha', box.alpha)
-      prog.set('uView', this.view)
-      prog.set('uEdge', 1.0)
       prog.set('uCardPos', [box.x, box.y])
       prog.set('uCardSize', [box.w, box.h])
-      prog.set('uViewport', [this.W, this.H])
       gl.bindVertexArray(this.vao)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       it.lastUsed = this.time
     }
     gl.disable(gl.SCISSOR_TEST)
+    this.frames++
+    this.lastDrawn = visible.length
   }
 
+  /* -------------------------------------------------------------------- loop */
+
   frame(now) {
-    const dt = Math.min(0.05, (now - this.prev) / 1000)
+    try {
+      this.tick(now)
+    }
+    catch (err) {
+      surfaceError('frame', err)
+    }
+  }
+
+  tick(now) {
+    const dt = Math.min(0.25, Math.max(0, (now - this.prev) / 1000))
     this.prev = now
     this.time += dt
-    this.fpsAvg += (1 / Math.max(dt, 1e-3) - this.fpsAvg) * 0.08
+    // frame time from the real interval, not from the clamped step
+    const instant = dt > 0 ? 1 / dt : 60
+    this.fps += (instant - this.fps) * 0.1
+    if (this.bench.seconds > 0) {
+      this.bench.samples.push(dt * 1000)
+      if (this.time > this.bench.seconds)
+        this.finishBench()
+    }
 
     const k = 1 - Math.exp(-dt * 6.5)
     this.cam += (this.target - this.cam) * k
-    if (Math.abs(this.target - this.cam) < 1e-4) this.cam = this.target
+    if (Math.abs(this.target - this.cam) < 1e-4)
+      this.cam = this.target
 
     if (FORCED_PX === null) {
       const sway = { x: Math.sin(this.time * 0.31) * 0.28, y: Math.sin(this.time * 0.19 + 1.7) * 0.22 }
-      this.pointerTarget.x = clamp(this.pointerTarget.x * 0.96 + (this.mouse.active ? 0 : sway.x) * 0.04, -1, 1)
-      if (!this.mouse.active) this.pointerTarget.y = clamp(this.pointerTarget.y * 0.96 + sway.y * 0.04, -1, 1)
+      const idle = !this.mouse.active
+      this.pointerTarget.x = clamp(this.pointerTarget.x * 0.96 + (idle ? sway.x : 0) * 0.04, -1, 1)
+      if (idle)
+        this.pointerTarget.y = clamp(this.pointerTarget.y * 0.96 + sway.y * 0.04, -1, 1)
     }
     const kp = 1 - Math.exp(-dt * 3.2)
     this.pointer.x += (this.pointerTarget.x - this.pointer.x) * kp
     this.pointer.y += (this.pointerTarget.y - this.pointer.y) * kp
 
     if (this.auto) {
-      this.autoTimer += dt
-      if (this.autoTimer > 2.6) {
+      this.autoTimer += dt * 1000
+      if (this.autoTimer > AUTOPLAY_MS) {
         this.autoTimer = 0
         this.target += 1
         this.kick(0.7)
       }
     }
 
-    const idx = wrapIndex(Math.round(this.cam), this.n)
-    this.index = idx
-    this.requestNearby(idx, 2)
-    this.processQueue(2)
+    this.index = wrapIndex(Math.round(this.cam), this.n)
+    this.request(this.index, 2)
+    this.processQueue(this.budget)
     this.render()
-
     this.updateHud()
+    this.updateDiag()
     requestAnimationFrame(t => this.frame(t))
   }
 
-  async bootShot() {
-    const i = this.index
-    this.cam = i
-    this.target = i
-    await Promise.all([
-      this.load(i),
-      this.load(wrapIndex(i + 1, this.n)),
-      this.load(wrapIndex(i - 1, this.n)),
-    ])
-    // prepare the target photo (and its neighbours) without the animation loop
-    const deadline = performance.now() + 20000
-    while (this.items[i].state !== 'ready' && performance.now() < deadline) {
-      this.time += 0.05
-      this.processQueue(2)
-      if (this.items[i].state !== 'ready') await new Promise(r => setTimeout(r, 25))
+  finishBench() {
+    const xs = this.bench.samples.slice().sort((a, b) => a - b)
+    const q = f => xs[Math.min(xs.length - 1, Math.floor(xs.length * f))]
+    const mean = xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length)
+    const summary = {
+      frames: xs.length,
+      p50: +q(0.5).toFixed(2),
+      p95: +q(0.95).toFixed(2),
+      mean: +mean.toFixed(2),
+      fps: +(1000 / mean).toFixed(1),
+      canvas: `${this.W}x${this.H}`,
+      cards: this.lastDrawn ?? 0,
     }
-    this.processQueue(4)
-    this.updateHud()
-    this.render()
-    document.title = `ready · ${this.items[i].name} · ${this.items[i].state}`
+    this.bench.seconds = 0
+    document.body.dataset.bench = JSON.stringify(summary)
+    if (!this.diag)
+      this.initDiag()
+    this.diag.style.font = '18px/1.7 ui-monospace,monospace'
+    this.diag.style.background = 'rgba(0,0,0,.86)'
+    this.diag.style.left = '40px'
+    this.diag.style.bottom = '120px'
+    this.diag.textContent = `BENCH ${JSON.stringify(summary, null, 1)}`
+    console.log('bench', summary)
   }
 
   updateHud() {
-    const idx = this.index
-    const cur = this.items[idx]
-    hud.counter.textContent = `${idx + 1} / ${this.n}`
-    hud.fps.textContent = `${Math.round(this.fpsAvg)} fps · ${(this.strength * 100).toFixed(1)}% 视差${this.view > 0.5 ? ' · 深度视图' : ''}${this.auto ? ' · 自动' : ''}`
-    if (cur) document.body.dataset.photo = cur.name
+    const it = this.items[this.index]
+    hud.counter.textContent = `${this.index + 1} / ${this.n}`
+    hud.fps.textContent = `${Math.round(this.fps)} fps · ${(this.strength * 100).toFixed(1)}% 视差`
+      + `${this.view > 0.5 ? ' · 深度' : ''}${this.auto ? ' · 自动' : ''}${it && it.depthMissing ? ' · 无深度' : ''}`
+    if (it)
+      document.body.dataset.photo = it.name
+    if (it && (it.colorTex || it.depthMissing))
+      document.body.dataset.state = this.frames > 2 ? 'ready' : 'running'
+    this.ready = !!(it && it.colorTex)
+  }
+
+  /* ------------------------------------------------------------------ diag */
+
+  initDiag() {
+    const el = document.createElement('pre')
+    el.id = 'diagbox'
+    el.style.cssText = 'position:fixed;left:16px;bottom:64px;z-index:98;margin:0;padding:8px 10px;'
+      + 'background:rgba(0,0,0,.62);color:#9ee;font:11px/1.5 ui-monospace,monospace;border-radius:6px;white-space:pre'
+    document.body.appendChild(el)
+    this.diag = el
+    this.glInfo = {
+      version: this.gl.getParameter(this.gl.VERSION),
+      renderer: this.gl.getParameter(this.gl.RENDERER),
+      near: this.nearFormat.float ? 'R16F' : 'RGBA8',
+    }
+  }
+
+  updateDiag() {
+    if (!this.diag || (this.frames & 7) !== 0)
+      return
+    const counts = { ready: 0, assets: 0, idle: 0, loading: 0 }
+    for (const it of this.items) {
+      if (it.colorTex)
+        counts.ready++
+      else if (it.photoBmp)
+        counts.assets++
+      else if (it.loading)
+        counts.loading++
+      else counts.idle++
+    }
+    this.diag.textContent = [
+      `renderer ${this.glInfo.renderer}`,
+      `gl       ${this.glInfo.version} · near ${this.glInfo.near}`,
+      `canvas   ${this.W}x${this.H} dpr ${(window.devicePixelRatio || 1).toFixed(2)}`,
+      `cards    ready ${counts.ready} assets ${counts.assets} idle ${counts.idle} loading ${counts.loading}`,
+      `queue    ${this.prepQueue.size} · drawn ${this.lastDrawn ?? 0}/frame · fps ${this.fps.toFixed(0)}`,
+      `index    ${this.index + 1}/${this.n} · ${this.items[this.index].name}`,
+    ].join('\n')
+  }
+
+  /* -------------------------------------------------------------- shot mode */
+
+  async bootShot() {
+    const slot = this.index
+    this.cam = slot
+    this.target = slot
+    this.request(this.index, 1)
+    const deadline = performance.now() + 25000
+    while (performance.now() < deadline) {
+      this.time += 0.05
+      this.processQueue(2)
+      await new Promise(r => setTimeout(r, 30))
+      const it = this.items[this.index]
+      if (it.colorTex) {
+        // one more pass so a card actually made it to the framebuffer
+        for (let i = 0; i < 2; i++) this.render()
+        this.updateHud()
+        document.body.dataset.state = 'ready'
+        document.title = `ready · ${it.name} · ${it.near ? 'depth' : 'flat'}`
+        return
+      }
+    }
+    document.title = `timeout · ${this.items[this.index].name}`
+    document.body.dataset.state = 'error'
+  }
+
+  status() {
+    return {
+      state: document.body.dataset.state,
+      index: this.index,
+      count: this.n,
+      photo: this.items[this.index].name,
+      hasTexture: !!this.items[this.index].colorTex,
+      hasDepth: !!this.items[this.index].near,
+      frames: this.frames,
+      fps: Math.round(this.fps),
+      textures: this.items.filter(i => i.colorTex).length,
+    }
   }
 }
 
-async function bitmap(url) {
-  const res = await fetch(url, { cache: 'force-cache' })
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`)
-  return createImageBitmap(await res.blob())
+/* ------------------------------------------------------- fallback (no WebGL2) */
+
+// Plain <img> carousel with the same layout math: the photos stay browsable when the
+// WebGL2 context cannot be created (issue #6). No parallax, no depth, just paging.
+function domFallback(items) {
+  document.body.dataset.state = 'fallback'
+  const layer = document.createElement('div')
+  layer.style.cssText = 'position:fixed;inset:0;overflow:hidden'
+  document.body.appendChild(layer)
+  const nodes = items.map((it) => {
+    const el = document.createElement('img')
+    el.src = it.photo
+    el.loading = 'lazy'
+    el.decoding = 'async'
+    el.style.cssText = 'position:absolute;left:0;top:0;display:none;object-fit:cover;will-change:transform;'
+      + 'transition:opacity .25s;border-radius:2px'
+    layer.appendChild(el)
+    return el
+  })
+  // layoutFor()/cardSize() take a `{ w, h }` viewport, so keep those names
+  const state = { cam: 0, target: 0, w: innerWidth, h: innerHeight, dpr: Math.min(devicePixelRatio || 1, 2) }
+  const sizeOf = slot => cardSize(items[wrapIndex(slot, items.length)], state, BOX)
+  const base = () => Math.floor(state.cam)
+  const place = () => {
+    const b0 = base()
+    const seen = new Set()
+    for (let off = -2; off <= 2; off++) {
+      const slot = b0 + off
+      const i = wrapIndex(slot, items.length)
+      if (seen.has(i))
+        continue
+      seen.add(i)
+      const box = layoutFor({ cam: state.cam, slot, n: items.length, viewport: state, gutter: GUTTER, sizeOf })
+      const el = nodes[i]
+      el.style.display = box.alpha > 0.02 ? 'block' : 'none'
+      el.style.transform = `translate3d(${Math.round(box.x / state.dpr)}px, ${Math.round(box.y / state.dpr)}px, 0)`
+      el.style.width = `${Math.round(box.w / state.dpr)}px`
+      el.style.height = `${Math.round(box.h / state.dpr)}px`
+      el.style.opacity = String(box.alpha)
+      el.style.zIndex = String(100 - Math.round(Math.abs(box.delta) * 10))
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      if (!seen.has(i))
+        nodes[i].style.display = 'none'
+    }
+  }
+  const tick = () => {
+    state.cam += (state.target - state.cam) * 0.12
+    if (Math.abs(state.target - state.cam) < 1e-4)
+      state.cam = state.target
+    place()
+    requestAnimationFrame(tick)
+  }
+  addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault()
+      state.target += e.key === 'ArrowRight' ? 1 : -1
+    }
+  })
+  addEventListener('resize', () => {
+    state.w = innerWidth
+    state.h = innerHeight
+    place()
+  })
+  const hud2 = document.getElementById('meta')
+  if (hud2)
+    hud2.textContent = `${items.length} 张 · 无 WebGL2，已降级为普通浏览`
+  nodes[0].addEventListener('load', () => { document.body.dataset.state = 'ready' }, { once: true })
+  requestAnimationFrame(tick)
 }
+
+/* ---------------------------------------------------------------- bootstrap */
 
 async function main() {
   const canvas = document.getElementById('stage')
   const manifest = await (await fetch('manifest.json')).json()
-  document.body.dataset.stage = 'manifest'
-  const gallery = new Gallery(canvas, manifest.items)
-  document.body.dataset.stage = 'started'
+  if (!manifest.items || !manifest.items.length)
+    throw new Error('manifest.json has no items')
+  if (params.get('nogl') === '1') {   // test hook: exercise the no-WebGL2 fallback
+    domFallback(manifest.items)
+    return
+  }
+  let gallery
+  try {
+    gallery = new Gallery(canvas, manifest.items)
+  }
+  catch (err) {
+    console.warn('WebGL2 unavailable, falling back to a plain image carousel', err)
+    surfaceError('webgl-unavailable', err)
+    domFallback(manifest.items)
+    return
+  }
   window.__gallery = gallery
+  document.body.dataset.state = 'running'
 }
 
 main().catch((err) => {
-  console.error(err)
-  const el = document.createElement('pre')
-  el.style.cssText = 'position:fixed;inset:auto 24px 24px 24px;color:#f88;font:12px ui-monospace,monospace;white-space:pre-wrap;z-index:9'
-  el.textContent = String(err && err.stack || err)
-  document.body.appendChild(el)
+  surfaceError('main', err)
+  document.body.dataset.state = 'error'
 })

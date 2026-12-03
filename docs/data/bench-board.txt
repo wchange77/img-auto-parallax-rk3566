@@ -1,15 +1,19 @@
-# bench on board (2026-12-03 12:38:30)
+# bench on board (2026-12-03 15:38:44) · app stopped · governor interactive · soc 49°C
 ## 256x256
-gemm 256x256 reps=5  cpus=4
-fp32 1T :     20.3 ms    1.65 GFLOPS
-fp32 2T :     13.0 ms    2.59 GFLOPS
-fp32 4T :      7.2 ms    4.64 GFLOPS
-int8 sdot 1T :      0.5 ms   31.89 GMAC/s (63.77 GOPS)  [sink 98347]
-memcpy  :   1.82 GB/s [sink 0]
+gemm 256x256 reps=8 cpus=4
+fp32 result check: ok
+fp32 1T :     19.4 ms    1.73 GFLOPS
+fp32 2T :     13.4 ms    2.51 GFLOPS  (worker max 13.0 ms, spawn+join included in wall)
+fp32 4T :      8.6 ms    3.91 GFLOPS  (worker max 8.1 ms, spawn+join included in wall)
+int8 result check: ok
+int8 sdot 1T :     1.91 ms    8.78 GMAC/s ( 17.56 GOPS)  [0.02 GMAC]
+memcpy  :   5.52 GB/s [sink 3]
 ## 512x512
-gemm 512x512 reps=3  cpus=4
-fp32 1T :    646.4 ms    0.42 GFLOPS
-fp32 2T :    332.3 ms    0.81 GFLOPS
-fp32 4T :    178.1 ms    1.51 GFLOPS
-int8 sdot 1T :      5.0 ms   27.06 GMAC/s (54.11 GOPS)  [sink 393258]
-memcpy  :   1.86 GB/s [sink 0]
+gemm 512x512 reps=3 cpus=4
+fp32 result check: ok
+fp32 1T :    648.7 ms    0.41 GFLOPS
+fp32 2T :    335.3 ms    0.80 GFLOPS  (worker max 335.0 ms, spawn+join included in wall)
+fp32 4T :    179.4 ms    1.50 GFLOPS  (worker max 178.9 ms, spawn+join included in wall)
+int8 result check: ok
+int8 sdot 1T :    17.73 ms    7.57 GMAC/s ( 15.14 GOPS)  [0.13 GMAC]
+memcpy  :   5.93 GB/s [sink 3]

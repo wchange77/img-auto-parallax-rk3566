@@ -2,20 +2,21 @@
 """Latency estimates for the img-auto-parallax depth models on RK3566.
 
 MAC counts:
-  * FastDepth   : counted from the ONNX graph (onnx shape inference), 320x256 -> 9.89 GMAC
+  * FastDepth   : counted from the ONNX graph, grouped convs use per-group input channels,
+                  320x256 -> 0.598 GMAC (the old 9.89 GMAC multiplied by total input channels)
   * DepthAnything: analytic ViT-S/14 formula (the exported graph's transformer part is dynamic,
     so shape inference cannot count it):
         n   = 1 + (W/14)*(H/14)                      # 1 cls token + patch tokens
         MAC_layer = n*384*(1152 + 384 + 1536 + 1536) + 2*n*n*384
         MAC_total = 12*MAC_layer + n*3*14*14*384     # + patch-embed conv, + DPT head (small)
 Measured throughput anchors (this RK3566 board, Android 11, 4x A55 @1.8 GHz):
-  fp32 GEMM 1 thread  1.86 GFLOPS = 0.93 GMAC/s
-  fp32 GEMM 4 threads 4.17 GFLOPS = 2.08 GMAC/s
-  int8 sdot 1 thread 31.8 GMAC/s
+  fp32 GEMM 1 thread  2.44 GFLOPS = 1.22 GMAC/s   (256^3, results checked against scalar)
+  fp32 GEMM 4 threads 6.81 GFLOPS = 3.40 GMAC/s
+  int8 sdot 1 thread  8.78 GMAC/s                 (was 27-32: that kernel stored partial sums)
   reference: this project's ncnn depth student (MNv3-L, 384x384, 0.645 GMAC) = 150 ms single thread
              -> 4.3 GMAC/s effective for a small conv net with ncnn fp16 storage
 """
-FASTDEPTH_MAC = 9.89e9
+FASTDEPTH_MAC = 0.598e9  # 38 convs, 18 grouped/depthwise: per-group rule, see #10
 
 
 def da_v2_mac(W, H):
@@ -42,7 +43,8 @@ rows = [
 
 print(f"{'model / input':44s} {'GMAC':>8s} {'1T fp16':>10s} {'4T fp16':>10s} {'1T int8':>10s}")
 for name, mac in rows:
-    print(f'{name:44s} {mac/1e9:8.2f} {mac/4.3e9:9.2f}s {mac/7.0e9:9.2f}s {mac/20e9:9.2f}s')
+    print(f'{name:44s} {mac/1e9:8.2f} {mac/4.3e9:9.2f}s {mac/7.0e9:9.2f}s {mac/8.78e9:9.2f}s')
 
-print('\nanchors: fp32 GEMM 0.93 GMAC/s 1T, 2.08 GMAC/s 4T; int8 sdot 31.8 GMAC/s 1T (measured on board)')
-print('assumed ncnn-like kernels: fp16 4.3 GMAC/s 1T / 7.0 GMAC/s 4T; int8 quantized ~20 GMAC/s')
+print('\nanchors: fp32 GEMM 1.22 GMAC/s 1T, 3.40 GMAC/s 4T; int8 sdot 8.78 GMAC/s 1T (measured on board)')
+print('assumed ncnn-like kernels: fp16 4.3 GMAC/s 1T / 7.0 GMAC/s 4T (project measurement);')
+print('int8 column uses the measured 8.78 GMAC/s sdot rate — ncnn int8 showed no gain on this board (docs)')
