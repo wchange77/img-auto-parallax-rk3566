@@ -25,6 +25,11 @@ const SNAP = params.get('snap') !== '0'
 // which depth set to drive the warp: 'da' (Depth Anything V2 Small, default),
 // 'zip' (ZipDepth npu 448x256) or 'zip-unfold' (ZipDepth base 512x288)
 const DEPTH_SET = params.get('depth') ?? 'da'
+// ?warp=mlbw swaps the ray-march hole filling for the learned two-layer shift map
+// mlbw is the default: same 60 fps, and it stops the "ghost behind the subject" smear.
+// ?warp=march falls back to the ray-march estimate; a failed model load falls back too.
+const WARP_MODE = params.get('warp') === 'march' ? 'march' : 'mlbw'
+const SHIFT_SCALE = num('mscale', 0.35)
 
 const MAX_PREPARED = 12 // cards keeping colour + nearness textures on the GPU
 const MAX_BITMAPS = 18 // decoded ImageBitmaps kept for re-preparing
@@ -62,11 +67,45 @@ const hud = {
   fps: document.getElementById('fps'),
 }
 
+// file:// (the bundled APK) has no fetch() for local files, so fall back to XHR there.
+const IS_FILE = location.protocol === 'file:'
+
+function readBlob(url) {
+  if (!IS_FILE)
+    return fetch(url).then((res) => {
+      if (!res.ok)
+        throw new Error(`${url}: HTTP ${res.status}`)
+      return res.blob()
+    })
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('GET', url)
+    xhr.responseType = 'arraybuffer'
+    xhr.onload = () => {
+      if (xhr.status === 0 || xhr.status === 200)
+        resolve(new Blob([xhr.response]))
+      else reject(new Error(`${url}: XHR ${xhr.status}`))
+    }
+    xhr.onerror = () => reject(new Error(`${url}: XHR failed`))
+    xhr.send()
+  })
+}
+
+function readJson(url) {
+  if (!IS_FILE)
+    return fetch(url).then(res => res.json())
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('GET', url)
+    xhr.responseType = 'json'
+    xhr.onload = () => (xhr.status === 0 || xhr.status === 200) ? resolve(xhr.response) : reject(new Error(`${url}: XHR ${xhr.status}`))
+    xhr.onerror = () => reject(new Error(`${url}: XHR failed`))
+    xhr.send()
+  })
+}
+
 async function loadBitmap(url) {
-  const res = await fetch(url)
-  if (!res.ok)
-    throw new Error(`${url}: HTTP ${res.status}`)
-  const blob = await res.blob()
+  const blob = await readBlob(url)
   // one flip policy for every texture source: flip while decoding, not at upload time
   return createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
 }
@@ -113,6 +152,7 @@ class Gallery {
     this.budget = 1
     this.diag = null
     this.bench = { seconds: num('bench', 0), samples: [] }
+    this.shiftReady = false
 
     document.body.dataset.state = 'boot'
     this.gl = createContext(canvas)
@@ -285,6 +325,14 @@ class Gallery {
         it.depthMissing = true
         console.warn(`depth missing for ${it.name}: ${err.message}`)
       }
+      if (it.shift) {
+        try {
+          it.shiftBmp = await loadBitmap(it.shift)
+        }
+        catch (err) {
+          console.warn(`shift map missing for ${it.name}: ${err.message}`)
+        }
+      }
       it.assetsReady = true
       this.prepQueue.add(i)
     }
@@ -315,6 +363,8 @@ class Gallery {
         temps.push(depth)
         near = this.buildNearness(it, depth, color, TW, TH, temps)
       }
+      if (it.shiftBmp && WARP_MODE === 'mlbw')
+        it.shiftTex = createTexture(gl, { width: it.shiftBmp.width, height: it.shiftBmp.height, data: it.shiftBmp })
       it.colorTex = color
       it.near = near
       it.texW = TW
@@ -399,6 +449,10 @@ class Gallery {
   }
 
   dropTextures(it) {
+    if (it.shiftTex) {
+      this.gl.deleteTexture(it.shiftTex)
+      it.shiftTex = null
+    }
     if (it.colorTex)
       this.gl.deleteTexture(it.colorTex)
     if (it.near)
@@ -508,6 +562,14 @@ class Gallery {
       prog.set('uNear', 1)
       prog.set('uTexSize', [it.texW, it.texH])
       prog.set('uStrength', this.strength * (1 - Math.min(0.6, Math.abs(box.delta) * 0.35)))
+      const useShift = !!it.shiftTex
+      gl.activeTexture(gl.TEXTURE2)
+      gl.bindTexture(gl.TEXTURE_2D, it.shiftTex || it.colorTex)
+      prog.set('uShift', 2)
+      prog.set('uHasShift', useShift ? 1 : 0)
+      prog.set('uShiftScale', SHIFT_SCALE)
+      prog.set('uShiftRange', 64)
+      prog.set('uLogitRange', 64)
       prog.set('uHasDepth', it.near ? 1 : 0)
       prog.set('uAlpha', box.alpha)
       prog.set('uCardPos', [box.x, box.y])
@@ -652,6 +714,7 @@ class Gallery {
       `cards    ready ${counts.ready} assets ${counts.assets} idle ${counts.idle} loading ${counts.loading}`,
       `queue    ${this.prepQueue.size} · drawn ${this.lastDrawn ?? 0}/frame · fps ${this.fps.toFixed(0)}`,
       `index    ${this.index + 1}/${this.n} · ${this.items[this.index].name}`,
+      `warp     ${WARP_MODE} · baked shift ${this.items[this.index].shiftTex ? 'yes' : 'no'}`,
     ].join('\n')
   }
 
@@ -692,6 +755,8 @@ class Gallery {
       frames: this.frames,
       fps: Math.round(this.fps),
       textures: this.items.filter(i => i.colorTex).length,
+      hasShift: !!this.items[this.index].shiftTex,
+      mode: WARP_MODE,
     }
   }
 }
@@ -771,7 +836,7 @@ function domFallback(items) {
 
 async function main() {
   const canvas = document.getElementById('stage')
-  const manifest = await (await fetch('manifest.json')).json()
+  const manifest = await readJson('manifest.json')
   if (!manifest.items || !manifest.items.length)
     throw new Error('manifest.json has no items')
   if (params.get('nogl') === '1') {   // test hook: exercise the no-WebGL2 fallback

@@ -10,6 +10,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/arch-window.png",
       "depth-zip": "depths-zip/arch-window.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/arch-window.depth.png"
     },
@@ -22,6 +23,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-01.png",
       "depth-zip": "depths-zip/picsum-01.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-01.depth.png"
     },
@@ -34,6 +36,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/bench.png",
       "depth-zip": "depths-zip/bench.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/bench.depth.png"
     },
@@ -46,6 +49,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-02.png",
       "depth-zip": "depths-zip/picsum-02.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-02.depth.png"
     },
@@ -58,6 +62,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/blossoms.png",
       "depth-zip": "depths-zip/blossoms.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/blossoms.depth.png"
     },
@@ -70,6 +75,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-03.png",
       "depth-zip": "depths-zip/picsum-03.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-03.depth.png"
     },
@@ -82,6 +88,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6664,
+      "shift": "shifts/bmx-jump.png",
       "depth-zip": "depths-zip/bmx-jump.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/bmx-jump.depth.png"
     },
@@ -94,6 +101,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-04.png",
       "depth-zip": "depths-zip/picsum-04.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-04.depth.png"
     },
@@ -106,6 +114,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/boulders.png",
       "depth-zip": "depths-zip/boulders.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/boulders.depth.png"
     },
@@ -118,6 +127,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-05.png",
       "depth-zip": "depths-zip/picsum-05.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-05.depth.png"
     },
@@ -130,6 +140,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/canyon.png",
       "depth-zip": "depths-zip/canyon.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/canyon.depth.png"
     },
@@ -142,6 +153,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-06.png",
       "depth-zip": "depths-zip/picsum-06.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-06.depth.png"
     },
@@ -154,6 +166,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/chair-window.png",
       "depth-zip": "depths-zip/chair-window.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/chair-window.depth.png"
     },
@@ -166,6 +179,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-07.png",
       "depth-zip": "depths-zip/picsum-07.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-07.depth.png"
     },
@@ -178,6 +192,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/chrome-spheres.png",
       "depth-zip": "depths-zip/chrome-spheres.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/chrome-spheres.depth.png"
     },
@@ -190,6 +205,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-08.png",
       "depth-zip": "depths-zip/picsum-08.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-08.depth.png"
     },
@@ -202,6 +218,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/concrete-tower.png",
       "depth-zip": "depths-zip/concrete-tower.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/concrete-tower.depth.png"
     },
@@ -214,6 +231,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-09.png",
       "depth-zip": "depths-zip/picsum-09.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-09.depth.png"
     },
@@ -226,6 +244,7 @@
       "dw": 420,
       "dh": 518,
       "aspect": 0.8,
+      "shift": "shifts/dolomites-cabin.png",
       "depth-zip": "depths-zip/dolomites-cabin.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/dolomites-cabin.depth.png"
     },
@@ -238,6 +257,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-10.png",
       "depth-zip": "depths-zip/picsum-10.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-10.depth.png"
     },
@@ -250,6 +270,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6669,
+      "shift": "shifts/dune-walker.png",
       "depth-zip": "depths-zip/dune-walker.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/dune-walker.depth.png"
     },
@@ -262,6 +283,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-11.png",
       "depth-zip": "depths-zip/picsum-11.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-11.depth.png"
     },
@@ -274,6 +296,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/fern.png",
       "depth-zip": "depths-zip/fern.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/fern.depth.png"
     },
@@ -286,6 +309,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-12.png",
       "depth-zip": "depths-zip/picsum-12.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-12.depth.png"
     },
@@ -298,6 +322,7 @@
       "dw": 294,
       "dh": 518,
       "aspect": 0.5624,
+      "shift": "shifts/fuji-street.png",
       "depth-zip": "depths-zip/fuji-street.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/fuji-street.depth.png"
     },
@@ -310,6 +335,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-13.png",
       "depth-zip": "depths-zip/picsum-13.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-13.depth.png"
     },
@@ -322,6 +348,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/fuji-trains.png",
       "depth-zip": "depths-zip/fuji-trains.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/fuji-trains.depth.png"
     },
@@ -334,6 +361,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-14.png",
       "depth-zip": "depths-zip/picsum-14.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-14.depth.png"
     },
@@ -346,6 +374,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/hilltop.png",
       "depth-zip": "depths-zip/hilltop.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/hilltop.depth.png"
     },
@@ -358,6 +387,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-15.png",
       "depth-zip": "depths-zip/picsum-15.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-15.depth.png"
     },
@@ -370,6 +400,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/lantern-alley.png",
       "depth-zip": "depths-zip/lantern-alley.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/lantern-alley.depth.png"
     },
@@ -382,6 +413,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/picsum-16.png",
       "depth-zip": "depths-zip/picsum-16.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/picsum-16.depth.png"
     },
@@ -394,6 +426,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/living-room.png",
       "depth-zip": "depths-zip/living-room.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/living-room.depth.png"
     },
@@ -406,6 +439,7 @@
       "dw": 392,
       "dh": 518,
       "aspect": 0.7508,
+      "shift": "shifts/red-tower.png",
       "depth-zip": "depths-zip/red-tower.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/red-tower.depth.png"
     },
@@ -418,6 +452,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/sheep.png",
       "depth-zip": "depths-zip/sheep.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/sheep.depth.png"
     },
@@ -430,6 +465,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/stockholm-metro.png",
       "depth-zip": "depths-zip/stockholm-metro.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/stockholm-metro.depth.png"
     },
@@ -442,6 +478,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/temple-path.png",
       "depth-zip": "depths-zip/temple-path.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/temple-path.depth.png"
     },
@@ -454,6 +491,7 @@
       "dw": 518,
       "dh": 350,
       "aspect": 1.4995,
+      "shift": "shifts/tokyo-street.png",
       "depth-zip": "depths-zip/tokyo-street.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/tokyo-street.depth.png"
     },
@@ -466,6 +504,7 @@
       "dw": 350,
       "dh": 518,
       "aspect": 0.6667,
+      "shift": "shifts/train-window.png",
       "depth-zip": "depths-zip/train-window.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/train-window.depth.png"
     },
@@ -478,6 +517,7 @@
       "dw": 392,
       "dh": 518,
       "aspect": 0.7498,
+      "shift": "shifts/umbrellas.png",
       "depth-zip": "depths-zip/umbrellas.depth.png",
       "depth-zip-unfold": "depths-zip-unfold/umbrellas.depth.png"
     }

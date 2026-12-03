@@ -40,6 +40,8 @@ for (const name of order) {
     dh: d.height,
     aspect: +(img.width / img.height).toFixed(4),
   }
+  if (existsSync(join(ROOT, 'gallery/shifts', `${name}.png`)))
+    item.shift = `shifts/${name}.png`
   for (const [key, dir] of Object.entries(ALT)) {
     if (existsSync(join(dir, `${name}.depth.png`)))
       item[`depth-${key}`] = `depths-${key}/${name}.depth.png`

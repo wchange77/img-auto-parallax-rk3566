@@ -10,15 +10,17 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 /**
- * RK3566 viewer: a fullscreen WebView pointed at the gallery.
+ * RK3566 viewer: a fullscreen WebView showing the gallery.
  *
- *   adb reverse tcp:8787 tcp:8787
- *   adb install -r parallax-viewer.apk
+ * Self-contained build: the whole gallery is bundled under assets/gallery, so the APK
+ * runs without a server or adb reverse:
+ *
+ *   ./android/build.sh
+ *   adb install -r android/build/parallax-viewer.apk
  *   adb shell am start -n com.wchange.parallax/.MainActivity
  *
- * The page itself is the same code the browser runs (WebGL2 / GLSL ES 3.00),
- * so this is also the on-board performance test bed. Pass a different URL with
- *   adb shell am start -n com.wchange.parallax/.MainActivity -e url "http://host:port/gallery/"
+ * Point it at a dev server instead (needs `adb reverse tcp:8787 tcp:8787`):
+ *   adb shell am start -n com.wchange.parallax/.MainActivity -e url "http://127.0.0.1:8787/gallery/"
  */
 public class MainActivity extends Activity {
     private WebView web;
@@ -40,10 +42,13 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(true);
+        // the gallery is bundled under assets/gallery; file:// needs these two to read siblings
+        s.setAllowFileAccessFromFileURLs(true);
+        s.setAllowUniversalAccessFromFileURLs(true);
         if (getIntent() != null && getIntent().hasExtra("url"))
             web.loadUrl(getIntent().getStringExtra("url"));
         else
-            web.loadUrl("http://127.0.0.1:8787/gallery/?auto=1");
+            web.loadUrl("file:///android_asset/gallery/index.html?auto=1");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) {

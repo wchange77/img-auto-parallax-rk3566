@@ -7,11 +7,14 @@ PLATFORM="$SDK/platforms/android-34/android.jar"
 BT="$SDK/build-tools/37.0.0"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/build"
-KS="$OUT/debug.keystore"
+KS="$HERE/debug.keystore"   # kept across builds so `adb install -r` updates in place
 
-rm -rf "$OUT"; mkdir -p "$OUT/classes" "$OUT/dex"
+rm -rf "$OUT"; mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/assets"
 
-"$BT/aapt2" link -o "$OUT/base.apk" -I "$PLATFORM" --manifest "$HERE/AndroidManifest.xml" || true
+# the gallery ships inside the APK, so the app needs no server / no adb reverse
+rsync -a --delete --exclude README.md "$HERE/../gallery/" "$OUT/assets/gallery/"
+
+"$BT/aapt2" link -o "$OUT/base.apk" -I "$PLATFORM" --manifest "$HERE/AndroidManifest.xml" -A "$OUT/assets" || true
 
 javac --release 11 -nowarn -classpath "$PLATFORM" -d "$OUT/classes" \
   "$HERE/src/com/wchange/parallax/MainActivity.java"

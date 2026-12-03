@@ -12,7 +12,7 @@
 |---|---|---|
 | **模型能不能拆** | 没有保护：权重就是明文 ONNX（DA-V2-S = Apache-2.0，FastDepth = MIT），sha256 与上游 NOTICE 一致。真正要还原的是前后处理 | [docs/REPORT.md](docs/REPORT.md) §1–2 |
 | **拆完能不能跑** | 能。本机 ONNX Runtime 直接跑 `q4f16`，输出与官方预计算图 **Pearson 0.9982 / MAE 3.21/255** | [tools/run_depth.mjs](tools/run_depth.mjs) |
-| **RK3566 行不行** | 预计算深度 + 板上纯渲染 = **实测 1920×1080 稳 50–53 fps**；DA-V2-S 518×350 ≈ 31 GMAC → 7 s 量级（不行）；FastDepth 只有 **0.598 GMAC → 0.14 s**（约 7 fps，与本项目在用的 MNv3-L 学生同级）；这块板 **没有 NPU 驱动**（无 `/dev/rknpu`，`librknnrt` 还是 2021 年的 1.1.0） | [docs/REPORT.md](docs/REPORT.md) §3–4，[docs/PORT-RK3566.md](docs/PORT-RK3566.md) |
+| **RK3566 行不行** | 预计算深度 + 板上纯渲染 = **实测 1920×1080 稳 45–53 fps**；DA-V2-S 518×350 ≈ 31 GMAC → 7 s 量级（不行）；FastDepth 只有 **0.598 GMAC → 0.14 s**（约 7 fps，与本项目在用的 MNv3-L 学生同级）；这块板 **没有 NPU 驱动**（无 `/dev/rknpu`，`librknnrt` 还是 2021 年的 1.1.0） | [docs/REPORT.md](docs/REPORT.md) §3–4，[docs/PORT-RK3566.md](docs/PORT-RK3566.md) |
 
 ## 跑起来（本地）
 
@@ -32,9 +32,9 @@ open http://127.0.0.1:8787/
 - <kbd>[</kbd> <kbd>]</kbd> 调视差强度
 - 鼠标移动 → 视差方向；滚轮 → 翻页
 
-![RK3566 上的实际画面](docs/images/board-live.jpg)
+![RK3566 上的实际画面](docs/images/board-mlbw.jpg)
 
-*上面这张是 RK3566（1920×1080 / DPR 2，Mali-G52）通过 `android/` 里的 12 KB WebView 壳跑同一份代码：`WebGL 2.0 / GLES 3.0`、R16F 帧缓冲、3 张卡片同屏、warp 28 步，**稳定 50–53 fps**。*
+*上面这张是 RK3566（1920×1080 / DPR 2，Mali-G52）通过 `android/` 里的 WebView 壳跑同一份代码：`WebGL 2.0 / GLES 3.0`、R16F 帧缓冲、mlbw 学习式平移图（烘成贴图，板上零推理）、3 张卡片同屏，**45–50 fps**。APK 自包含（照片/深度/平移图全在 assets 里），不需要服务器也不需要 `adb reverse`。*
 
 ## 三种入口
 
@@ -42,7 +42,7 @@ open http://127.0.0.1:8787/
 |---|---|---|
 | **浏览器 demo** | `gallery/index.html` + `gallery/src/*.js`（WebGL2，无框架） | `python3 -m http.server 8787 --directory gallery`，开 <http://127.0.0.1:8787/>；或直接 `npm run serve` |
 | **离线工具** | `tools/*.mjs`：批量算深度、生成 manifest、截图/GIF；`tools/bench.c` + `tools/latency_estimate.py` 做板上算力与延迟换算 | `npm i && npm run depth && npm run manifest`（`npm test` 跑布局不变量） |
-| **板端** | `android/`（WebView 壳，`./android/build.sh` 出 12 KB APK）+ `docs/PORT-RK3566.md`（GLES 移植手册） | `adb reverse tcp:8787 tcp:8787 && adb install -r android/build/parallax-viewer.apk` |
+| **板端** | `android/`（WebView 壳 + 全量 assets，`./android/build.sh` 出 23 MB 自包含 APK）+ `docs/PORT-RK3566.md`（GLES 移植手册） | `adb install -r android/build/parallax-viewer.apk && adb shell am start -n com.wchange.parallax/.MainActivity`（无需服务器） |
 
 `src/` 是上游 v0.3.2 的源码快照（只读、不参与构建，见 [src/NOTICE.md](src/NOTICE.md)），给报告和移植手册做可追溯引用。
 
@@ -72,6 +72,8 @@ docs/
   images/               截图与 GIF
 ```
 
+视差用的是 `mlbw_dfix_a_192x108` 烘出来的两层位移贴图（`?warp=march` 可回到原来的 ray-march；A/B 见 [REPORT §12](docs/REPORT.md)）。
+
 切换深度来源（同一批照片，三套预计算图）：`?depth=zip`（ZipDepth 448×256）、`?depth=zip-unfold`（512×288）、默认 DA-V2-S 518。见 [docs/REPORT.md](docs/REPORT.md) §11 的 A/B 结论——**观感差别很小，深度不是瓶颈**。
 
 ## 重新生成整条链
@@ -81,6 +83,7 @@ npm i onnxruntime-node pngjs jpeg-js          # 深度推理用
 ./tools/fetch_photos.sh                       # 40 张照片 → gallery/photos/
 node tools/batch_depth.mjs 518 256             # → gallery/depths/（DA-V2-S，40 张约 10 秒）
 node tools/batch_depth.mjs --model zip         # → gallery/depths-zip/（ZipDepth 448×256，需先导出 ONNX，见 REPORT §11）
+node tools/bake_shifts.mjs                     # → gallery/shifts/（mlbw 两层位移贴图，3.5 秒）
 node tools/build_manifest.mjs                  # → gallery/manifest.json
 ```
 

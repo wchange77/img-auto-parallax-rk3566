@@ -61,10 +61,18 @@ URL 参数（都可不传）：
 | `snap` | 1 | 0 = 跳过边缘吸附 |
 | `view` | colour | `depth` = 深度视图 |
 | `depth` | `da` | 深度来源：`da`（DA-V2-S 518）/ `zip`（ZipDepth 448×256）/ `zip-unfold`（512×288） |
+| `warp` | `mlbw` | 位移来源：`mlbw`（学习式两层位移贴图）/ `march`（原来的 ray-march + 邻域补洞） |
+| `mscale` | 0.35 | mlbw 位移（px @192）到本页位移的换算系数 |
 | `shot` | — | 1 = 确定性单帧（配合 Playwright 截图，等目标图准备好才渲染） |
 | `diag` | — | 1 = 左下角显示 renderer / 格式 / 卡片状态 / 帧率（`shot` 模式自动开） |
 | `bench` | 0 | 秒数：跑这么久后把帧时间 p50/p95 打进页面（板上量 fps 用） |
 | `auto` | 1 | 0 = 不进自动播放 |
+
+## 位移：从"猜"到"学"
+
+原来每个像素沿位移方向做 ray-march 找表面，露出的洞用背景邻域平均补。接上 `mlbw_dfix_a_192x108`（1.2 MB，两层水平位移 + 两个混合 logit）之后，`?warp=march` 那条路径的"人像旁边拖出第二个人"的重影基本消失——A/B 见 [../docs/REPORT.md](../docs/REPORT.md) §12。
+
+网络是**离线烘成贴图**的（`tools/bake_shifts.mjs` → `gallery/shifts/*.png`），所以页面里没有任何推理运行时：板上的 WebView 是 Chromium 83，没有 WebAssembly SIMD，onnxruntime-web 跑不起来；烘成贴图后板上零成本。
 
 ## 已修的坑（都是 issues 里点名过的）
 

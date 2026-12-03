@@ -379,9 +379,50 @@ python3 tools/latency_estimate.py
 
 1. **离线预计算这条路不换**：造 40 张图时 DA-V2-S @518 更好，而且它只要 0.14–0.24 s/张（本机），没有任何理由用更差的图。
 2. **ZipDepth 的价值是速度**：SDK 里 448×256 ≈6.5 Hz、320×192 ≈10 Hz、512×288 ≈5 Hz，DA-V2-S 在这块板上要 7 s。它只该出现在**板上实时**那条路径上（`docs/PORT-RK3566.md` 路线 B）。
-3. **要"效果更好"，该动的是补洞，不是深度**：把 `mlbw_dfix_a_192x108` 这类**学习式平移图**接进来替换现在启发式的 ray-march + 邻域平均补洞（对应 issue #9）。我已经确认了它的契约：
+3. **要"效果更好"，该动的是补洞，不是深度**：把 `mlbw_dfix_a_192x108` 这类**学习式平移图**接进来替换现在启发式的 ray-march + 邻域平均补洞 —— **已完成，见 §12**。它的契约：
    - 输入 `x [1,3,108,192]`（图片，缩到 192×108），输出 `delta [1,4,108,192]`；
    - 4 通道 = **2 层平移 + 2 层权重 logits**（`rk2d3d_pipe.cpp` 里 `layers = 2` 的注释："输出 2 层平移 + 2 层权重 logits"）；
    - 应用侧：平移量按 `max_ratio`（3566 横屏 dfix = 3.8%）与斜率限制（0.20）缩放，权重做 softmax 后两层合成；
    - 模型只有 1.2 MB（ONNX），在浏览器里用 onnxruntime-web 跑 192×108 完全够快，可以真正做到"每帧学出来的位移 + 补洞"。
    这份 ONNX 就在 ubuntu 的 `/home/data_0/chimeta-rknn-2dto3d/训练与蒸馏/mlbw_dfix/final/`（同名 `.ncnn.param/.bin` 也在）。
+
+
+---
+
+## 12. 接上 mlbw 学习式平移图：拉丝/重影被压下去了（2026-12-03 晚）
+
+### 12.1 做法：把网络烘成贴图，而不是在板上跑推理
+
+模型只有 1.2 MB（18 Conv / 3 ConvTranspose / 20 Relu / 6 Add / 1 Concat），一开始想直接在页面里用 onnxruntime-web 跑。**板上失败**：这块板的 WebView 是 Chromium 83，`WebAssembly SIMD is not supported`，ORT 1.31 的 wasm 后端只提供 SIMD 构建。可选方案有降级到老版 ORT、或换 WebGL 手写卷积——都不划算。
+
+关键观察：mlbw 的输出**只和照片有关**（2 层水平位移，单位是 px @192 宽 + 2 个混合 logit），和指针/位移方向无关（方向由运行时乘一个符号）。所以它和深度图一样可以**离线烘成贴图**：
+
+- `tools/bake_shifts.mjs`：每张照片 → 缩到 192×108 → 推理 → 写 `gallery/shifts/<name>.png`；
+- 编码（RGBA8，线性映射，可安全双线性采样）：`R,G = 两层位移 ±64 px`，`B,A = 两个 logit ±64`；
+- 页面里就是一次普通纹理采样，**不需要任何推理运行时**（onnxruntime-web 与 15 MB wasm 已从仓库移除）；
+- 板上因此从"跑不了"变成"零成本"：`warp mlbw · baked shift yes`，1920×1080 稳 45–50 fps。
+
+### 12.2 效果（同图、同指针 1.0、同为 3% 强度）
+
+![warp A/B：ray march vs mlbw](images/warp-mlbw-ab.jpg)
+
+*左＝原来的 ray-march + 邻域平均补洞，右＝mlbw 两层位移混合*
+
+原来最扎眼的问题——**人像左侧会拖出一个"第二个人"的虚影**（左边树干也被拉出重影）——在 mlbw 版本里消失了：背景是被网络"学出来"的拉伸，而不是把前景颜色往空洞里抹。代价是主体边缘略软一点点（网络在 192×108 上工作），在 3% 强度下基本看不出来。
+
+### 12.3 板上：现在是自包含 APK
+
+- `android/build.sh` 会把整个 `gallery/`（照片、三套深度图、烘好的平移图、页面）打进 assets，`file:///android_asset/gallery/index.html` 直接加载；页面为此加了 XHR 兜底（`file://` 下没有 `fetch`）。
+- **不再需要 Mac 起服务、也不需要 `adb reverse`**：`adb shell am start -n com.wchange.parallax/.MainActivity` 就能看。
+- APK 23 MB，`warp mlbw · baked shift yes`，1920×1080 / DPR 2 / R16F 帧缓冲，**45–50 fps**。
+
+![板上画面](images/board-mlbw.jpg)
+
+### 12.4 参数（页面 URL / 常量）
+
+| 项 | 默认 | 说明 |
+|---|---|---|
+| `warp` | `mlbw` | `march` 回到 ray-march；模型缺失时也自动回退 |
+| `mscale` | 0.35 | 把模型位移（px @192）换算到我们的位移；0.30–0.45 之间画质/位移匹配最好 |
+| `uShiftRange` / `uLogitRange` | 64 / 64 | 必须和 `bake_shifts.mjs` 里的常量一致，否则位移被缩放 |
+| `strength` | 0.03 | 片高比例；mlbw 路径下 6% 会出现两层错位（超出网络训练范围） |
