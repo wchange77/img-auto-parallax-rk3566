@@ -17,7 +17,7 @@ const AUTOPLAY = !SHOT && FORCED_PX === null && params.get('auto') !== '0'
 // how many photos keep their GPU textures alive (colour + nearness, ~5 MB each at 1240 px)
 const MAX_PREPARED = 12
 const MAX_TEX = 1600   // clamp on the prepared colour/nearness textures (device px)
-const SPACING = 0.70 // card pitch, fraction of canvas width
+const GUTTER = 44    // px between two neighbouring cards
 const BOX_W = 0.78
 const BOX_H = 0.72
 
@@ -303,13 +303,42 @@ class Gallery {
     return { w: it.w * s, h: it.h * s }
   }
 
+  // Distance between two neighbouring slots: half of each card plus a fixed gutter, so a
+  // neighbour always peeks by the same number of pixels no matter how wide the photos are.
+  pitch(a, b) {
+    return (this.cardSize(this.items[a]).w + this.cardSize(this.items[b]).w) / 2 + GUTTER
+  }
+
+  // Signed x of card i's slot centre relative to the camera slot, walking the ring.
+  slotOffset(base, i) {
+    let off = 0
+    if (i > base) {
+      for (let k = base; k < i; k++) off += this.pitch(wrapIndex(k, this.n), wrapIndex(k + 1, this.n))
+    }
+    else {
+      for (let k = i; k < base; k++) off -= this.pitch(wrapIndex(k, this.n), wrapIndex(k + 1, this.n))
+    }
+    return off
+  }
+
+  cameraOffset() {
+    const base = Math.floor(this.cam)
+    const frac = this.cam - base
+    return frac * this.pitch(wrapIndex(base, this.n), wrapIndex(base + 1, this.n))
+  }
+
   layout(i, delta) {
     const it = this.items[i]
     const { w: cw, h: ch } = this.cardSize(it)
-    const cx = this.W / 2 + delta * SPACING * this.W
-    const x = cx - cw / 2
-    const y = (this.H - ch) / 2
-    return { x, y, w: cw, h: ch, alpha: 1 - smoothstep(0.62, 1.62, Math.abs(delta)) * 0.78 }
+    const base = Math.floor(this.cam)
+    const cx = this.W / 2 + this.slotOffset(base, i) - this.cameraOffset()
+    return {
+      x: cx - cw / 2,
+      y: (this.H - ch) / 2,
+      w: cw,
+      h: ch,
+      alpha: 1 - smoothstep(0.62, 1.62, Math.abs(delta)) * 0.78,
+    }
   }
 
   render() {
