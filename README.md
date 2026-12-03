@@ -32,7 +32,7 @@ open http://127.0.0.1:8787/
 - <kbd>[</kbd> <kbd>]</kbd> 调视差强度
 - 鼠标移动 → 视差方向；滚轮 → 翻页
 
-![RK3566 上的实际画面](docs/images/board-rk3566.jpg)
+![RK3566 上的实际画面](docs/images/board-live.jpg)
 
 *上面这张是 RK3566（1920×1080 / DPR 2，Mali-G52）通过 `android/` 里的 12 KB WebView 壳跑同一份代码：`WebGL 2.0 / GLES 3.0`、R16F 帧缓冲、3 张卡片同屏、warp 28 步，**稳定 50–53 fps**。*
 
