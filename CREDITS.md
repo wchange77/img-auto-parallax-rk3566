@@ -67,3 +67,13 @@
 
 - `gallery/depths/*.depth.png`：由本项目用 Depth Anything V2 Small 生成（Apache-2.0 权重）。
 - `docs/images/gallery-*.png|gif`：本项目 demo 截图（照片版权同上）。
+
+## 许可汇总
+
+| 内容 | 许可 |
+| --- | --- |
+| 本仓库代码（`tools/`、`gallery/src/`、文档） | [MIT](LICENSE) |
+| `models/depth-anything-v2-small-q4f16.onnx` | Apache-2.0 |
+| `models/fastdepth-320x256.onnx` | MIT |
+| `gallery/photos/`、`docs/images/` 里的照片 | Unsplash License |
+| shader 数学（`gallery/src/shaders.js` 源自上游 `*.wgsl`） | MIT（antfu/img-auto-parallax） |
