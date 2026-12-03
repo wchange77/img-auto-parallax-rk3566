@@ -426,3 +426,23 @@ python3 tools/latency_estimate.py
 | `mscale` | 0.35 | 把模型位移（px @192）换算到我们的位移；0.30–0.45 之间画质/位移匹配最好 |
 | `uShiftRange` / `uLogitRange` | 64 / 64 | 必须和 `bake_shifts.mjs` 里的常量一致，否则位移被缩放 |
 | `strength` | 0.03 | 片高比例；mlbw 路径下 6% 会出现两层错位（超出网络训练范围） |
+
+
+### 12.5 勘误：深度图与照片曾经上下颠倒
+
+用户报的现象"深度图和原始图像上下颠倒"是真 bug，原因是**两条纹理路径各翻了一次、次数不一样**：
+
+| 纹理 | 解码 | 上传前 | 净行序 | 着色器再翻一次后 |
+|---|---|---|---|---|
+| 照片 | `createImageBitmap(..., flipY)` 翻一次 | 画进 canvas 后又 `createImageBitmap(canvas, flipY)` **再翻一次** | top-down | 正确 |
+| 深度 / 位移图 | `flipY` 翻一次 | 直接上传 | bottom-up | **180° 反了** |
+
+修法（提交 `Fix: 统一纹理行序`）：**全链路只保留一次翻转**，放在着色器里。
+
+1. `loadBitmap()` 不再翻（`imageOrientation` 缺省 = 按文件顺序）；
+2. 照片缩放的 canvas 直接上传，不再二次 `createImageBitmap`；
+3. 深度图、位移贴图同样原样上传；
+4. 着色器里 `uv = vec2(vUV.x, 1.0 - vUV.y)` 统一做那一次 GL 坐标翻转。
+
+修完的效果：照片与 `D` 深度视图上下一致（板上实拍 `docs/images/board-depth.jpg`），
+而且 **mlbw 的位移贴图此前也是反的**（它和深度图走同一条路径），等于把"按行错位"的位移用在了照片上——修正后 mlbw 的 A/B 才真正成立（`docs/images/warp-mlbw-ab.jpg` 已重拍）。

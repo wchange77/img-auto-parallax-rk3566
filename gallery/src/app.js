@@ -106,8 +106,11 @@ function readJson(url) {
 
 async function loadBitmap(url) {
   const blob = await readBlob(url)
-  // one flip policy for every texture source: flip while decoding, not at upload time
-  return createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+  // One convention for every texture source: decode unflipped (image space, row 0 = top of
+  // the picture), upload unflipped, and let the warp shader do the single GL-style flip.
+  // Mixing a flipped photo with an unflipped depth map is what made them look upside down
+  // relative to each other.
+  return createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
 }
 
 /* -------------------------------------------------------------------- gallery */
@@ -356,7 +359,7 @@ class Gallery {
       const { w: cw, h: ch } = cardSize(it, { w: this.W, h: this.H }, BOX)
       const TW = Math.max(2, Math.round(Math.min(MAX_TEX, cw, it.w)))
       const TH = Math.max(2, Math.round(Math.min(MAX_TEX, ch, it.h)))
-      const color = await this.makeColourTexture(it.photoBmp, TW, TH)
+      const color = this.makeColourTexture(it.photoBmp, TW, TH)
       let near = null
       if (it.depthBmp) {
         const depth = this.makeDepthTexture(it.depthBmp)
@@ -384,7 +387,12 @@ class Gallery {
     }
   }
 
-  async makeColourTexture(bmp, tw, th) {
+  // Row order: photos, depth maps and shift maps are ALL flipped once at decode time
+  // (loadBitmap, imageOrientation: 'flipY') and uploaded as-is. Uploading the resized
+  // canvas directly keeps them in that same order — flipping again here (an earlier bug)
+  // left the photo upside down relative to its depth map, so the warp moved the wrong
+  // parts of the picture.
+  makeColourTexture(bmp, tw, th) {
     const gl = this.gl
     const canvas = document.createElement('canvas')
     canvas.width = tw
@@ -393,10 +401,7 @@ class Gallery {
     ctx.imageSmoothingEnabled = true
     ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(bmp, 0, 0, tw, th)
-    const flipped = await createImageBitmap(canvas, { imageOrientation: 'flipY' })
-    const tex = createTexture(gl, { width: tw, height: th, data: flipped })
-    flipped.close()
-    return tex
+    return createTexture(gl, { width: tw, height: th, data: canvas })
   }
 
   makeDepthTexture(bmp) {
