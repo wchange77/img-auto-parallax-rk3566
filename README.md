@@ -72,12 +72,15 @@ docs/
   images/               截图与 GIF
 ```
 
+切换深度来源（同一批照片，三套预计算图）：`?depth=zip`（ZipDepth 448×256）、`?depth=zip-unfold`（512×288）、默认 DA-V2-S 518。见 [docs/REPORT.md](docs/REPORT.md) §11 的 A/B 结论——**观感差别很小，深度不是瓶颈**。
+
 ## 重新生成整条链
 
 ```bash
 npm i onnxruntime-node pngjs jpeg-js          # 深度推理用
 ./tools/fetch_photos.sh                       # 40 张照片 → gallery/photos/
-node tools/batch_depth.mjs 518 256             # → gallery/depths/（40 张约 10 秒）
+node tools/batch_depth.mjs 518 256             # → gallery/depths/（DA-V2-S，40 张约 10 秒）
+node tools/batch_depth.mjs --model zip         # → gallery/depths-zip/（ZipDepth 448×256，需先导出 ONNX，见 REPORT §11）
 node tools/build_manifest.mjs                  # → gallery/manifest.json
 ```
 

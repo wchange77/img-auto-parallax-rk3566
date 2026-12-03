@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Build gallery/manifest.json: photo + depth sizes, curated order.
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import jpeg from 'jpeg-js'
@@ -9,6 +9,11 @@ import { PNG } from 'pngjs'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const PHOTOS = join(ROOT, 'gallery/photos')
 const DEPTHS = join(ROOT, 'gallery/depths')
+// alternate depth sets (same photos, different model) — present only if generated
+const ALT = {
+  zip: join(ROOT, 'gallery/depths-zip'),
+  'zip-unfold': join(ROOT, 'gallery/depths-zip-unfold'),
+}
 
 const names = readdirSync(PHOTOS).filter(f => /\.jpe?g$/i.test(f)).map(f => basename(f, '.jpg'))
 
@@ -25,7 +30,7 @@ const items = []
 for (const name of order) {
   const img = jpeg.decode(readFileSync(join(PHOTOS, name + '.jpg')), { useTArray: true })
   const d = PNG.sync.read(readFileSync(join(DEPTHS, name + '.depth.png')))
-  items.push({
+  const item = {
     name,
     photo: `photos/${name}.jpg`,
     depth: `depths/${name}.depth.png`,
@@ -34,7 +39,12 @@ for (const name of order) {
     dw: d.width,
     dh: d.height,
     aspect: +(img.width / img.height).toFixed(4),
-  })
+  }
+  for (const [key, dir] of Object.entries(ALT)) {
+    if (existsSync(join(dir, `${name}.depth.png`)))
+      item[`depth-${key}`] = `depths-${key}/${name}.depth.png`
+  }
+  items.push(item)
 }
 
 writeFileSync(join(ROOT, 'gallery/manifest.json'), `${JSON.stringify({ count: items.length, items }, null, 2)}\n`)

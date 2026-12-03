@@ -22,6 +22,7 @@ const VIEW = get('view', 'colour')
 const WAIT = Number(get('wait', '1200'))
 const LIVE = args.includes('--live')
 const GAP = Number(get('gap', '300'))
+const EXTRA = get('q', '')   // extra query params, e.g. --q "depth=zip"
 const AFTER = Number(get('after', '220'))
 
 mkdirSync('out', { recursive: true })
@@ -36,7 +37,7 @@ page.on('console', (m) => {
 })
 page.on('pageerror', e => console.log(`[pageerror] ${e.message}`))
 
-const query = `?i=${INDEX}&px=${PX}&py=${PY}${VIEW === 'depth' ? '&view=depth' : ''}`
+const query = `?i=${INDEX}&px=${PX}&py=${PY}${VIEW === 'depth' ? '&view=depth' : ''}${EXTRA ? `&${EXTRA}` : ''}`
 if (LIVE) {
   // real animation loop: the page the user actually opens
   await page.goto(`${BASE}${query}&auto=0`, { waitUntil: 'domcontentloaded' })

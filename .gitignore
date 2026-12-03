@@ -7,3 +7,6 @@ __pycache__/
 .idea/
 
 android/build/
+
+# ZipDepth ONNX exported locally (24 MB each); see docs/REPORT.md §11 for the export command
+models/zipdepth*.onnx

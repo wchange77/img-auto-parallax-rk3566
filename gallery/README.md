@@ -60,6 +60,7 @@ URL 参数（都可不传）：
 | `hole` | 1 | 0 = 不补洞（对照用） |
 | `snap` | 1 | 0 = 跳过边缘吸附 |
 | `view` | colour | `depth` = 深度视图 |
+| `depth` | `da` | 深度来源：`da`（DA-V2-S 518）/ `zip`（ZipDepth 448×256）/ `zip-unfold`（512×288） |
 | `shot` | — | 1 = 确定性单帧（配合 Playwright 截图，等目标图准备好才渲染） |
 | `diag` | — | 1 = 左下角显示 renderer / 格式 / 卡片状态 / 帧率（`shot` 模式自动开） |
 | `bench` | 0 | 秒数：跑这么久后把帧时间 p50/p95 打进页面（板上量 fps 用） |

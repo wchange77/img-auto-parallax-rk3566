@@ -336,3 +336,52 @@ python3 tools/latency_estimate.py
 2. **int8 的杠杆变小**：8.8 GMAC/s 只是 fp32 GEMM 的 4–7 倍，不是 15 倍；再叠加 ncnn int8 在这块板上实测无收益的经验，量化不该被当成主要指望。
 
 统计脚本现在是 `tools/onnx_conv_stats.py`（不依赖 onnx 包，直接读 protobuf，按 `group` 属性计），微基准 `tools/bench.c` 里每个内核都先和标量参考对拍再计时。
+
+
+---
+
+## 11. 用舰桥那套 ZipDepth 换深度模型：实测结论（2026-12-03）
+
+### 11.1 拿到了什么
+
+- 上游 [fabiotosi92/ZipDepth](https://github.com/fabiotosi92/ZipDepth)（ECCV 2026，MIT，6.1 M 参数，从 **Depth Anything V2 Large** 蒸馏），官方 checkpoint 两个：`zipdepth_base.pth`（convex/unfold 上采样，画质档）与 `zipdepth_base_npu.pth`（unfold-free，板上档）。
+- 用官方 `scripts/export.py` 在 ubuntu 上导出 ONNX（torch 2.11 + onnxscript），两个规格：
+  - `zipdepth_448x256.onnx`（npu 权重，SDK 的 balanced 档）
+  - `zipdepth_unfold_512x288.onnx`（base 权重，SDK 的 best 档）
+  - 导出时权重被写成外部数据（`.onnx.data`），`convert_model_from_external_data()` 合并成单文件后拷回本机。
+- 预处理：**只除 255**（`unit`），输入名 `image`，输出名 `depth`，固定 448×256 / 512×288（H×W 必须 32 的倍数）。
+- 40 张照片各出一套：`gallery/depths-zip/`、`gallery/depths-zip-unfold/`（各 40 张，3.7 s / 4.0 s 出完，本机 CPU）。
+
+### 11.2 画质对比（同一批照片）
+
+![深度图 A/B](images/depth-ab.jpg)
+
+*左＝原图，中＝DA-V2-S @518，右＝ZipDepth npu @448×256*
+
+| 指标（与 DA-V2-S 的相关系数） | ZipDepth npu 448×256 | ZipDepth unfold 512×288 |
+|---|---|---|
+| bench | 0.910 | 0.908 |
+| tokyo-street | 0.912 | 0.849 |
+| chair-window | 0.826 | 0.882 |
+| sheep | 0.990 | 0.992 |
+
+相关系数不低，但**看细节差得很明显**：建筑立面的窗格、椅子的靠背轮廓、树枝，DA-V2-S 是清楚的台阶，ZipDepth 是糊成一片的团块（448×256 只有 11.5 万像素，且 6.1 M 参数要压过 V2-Large 的信息）。unfold 档比 npu 档略好，但都在同一个档位。
+
+### 11.3 放进 warp 里看（同图同指针同强度）
+
+![warp A/B](images/warp-ab.png)
+
+*上＝DA-V2-S，中＝ZipDepth 448×256，下＝ZipDepth 512×288*
+
+**几乎看不出区别。** 这次对比刚好印证了 `rk-2d3d-research` 里那条根因结论：**最终观感由"视差大小 + 露出区补洞"决定，深度图只是提供层次**。深度更准（DA-V2-S）在交界处反而更容易撕开（边缘更硬，补洞要更准），深度更糊（ZipDepth）则容易"融化"。
+
+### 11.4 结论
+
+1. **离线预计算这条路不换**：造 40 张图时 DA-V2-S @518 更好，而且它只要 0.14–0.24 s/张（本机），没有任何理由用更差的图。
+2. **ZipDepth 的价值是速度**：SDK 里 448×256 ≈6.5 Hz、320×192 ≈10 Hz、512×288 ≈5 Hz，DA-V2-S 在这块板上要 7 s。它只该出现在**板上实时**那条路径上（`docs/PORT-RK3566.md` 路线 B）。
+3. **要"效果更好"，该动的是补洞，不是深度**：把 `mlbw_dfix_a_192x108` 这类**学习式平移图**接进来替换现在启发式的 ray-march + 邻域平均补洞（对应 issue #9）。我已经确认了它的契约：
+   - 输入 `x [1,3,108,192]`（图片，缩到 192×108），输出 `delta [1,4,108,192]`；
+   - 4 通道 = **2 层平移 + 2 层权重 logits**（`rk2d3d_pipe.cpp` 里 `layers = 2` 的注释："输出 2 层平移 + 2 层权重 logits"）；
+   - 应用侧：平移量按 `max_ratio`（3566 横屏 dfix = 3.8%）与斜率限制（0.20）缩放，权重做 softmax 后两层合成；
+   - 模型只有 1.2 MB（ONNX），在浏览器里用 onnxruntime-web 跑 192×108 完全够快，可以真正做到"每帧学出来的位移 + 补洞"。
+   这份 ONNX 就在 ubuntu 的 `/home/data_0/chimeta-rknn-2dto3d/训练与蒸馏/mlbw_dfix/final/`（同名 `.ncnn.param/.bin` 也在）。

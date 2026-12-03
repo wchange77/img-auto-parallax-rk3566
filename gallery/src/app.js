@@ -22,6 +22,9 @@ const START_FOCUS = num('focus', 0.35)
 const START_JUMP = num('jump', 0.08)
 const HOLE = params.get('hole') !== '0'
 const SNAP = params.get('snap') !== '0'
+// which depth set to drive the warp: 'da' (Depth Anything V2 Small, default),
+// 'zip' (ZipDepth npu 448x256) or 'zip-unfold' (ZipDepth base 512x288)
+const DEPTH_SET = params.get('depth') ?? 'da'
 
 const MAX_PREPARED = 12 // cards keeping colour + nearness textures on the GPU
 const MAX_BITMAPS = 18 // decoded ImageBitmaps kept for re-preparing
@@ -146,7 +149,8 @@ class Gallery {
     gl.disable(gl.DEPTH_TEST)
     gl.disable(gl.CULL_FACE)
     gl.clearColor(0.043, 0.047, 0.055, 1)
-    hud.meta.textContent = `${this.n} 张 · 深度 518px · ${this.nearFormat.float ? 'R16F' : 'RGBA8'} · ${gl.getParameter(gl.VERSION)}`
+    const depthLabel = DEPTH_SET === 'da' ? 'DA-V2-S 518' : DEPTH_SET === 'zip' ? 'ZipDepth 448×256' : 'ZipDepth 512×288'
+    hud.meta.textContent = `${this.n} 张 · ${depthLabel} · ${this.nearFormat.float ? 'R16F' : 'RGBA8'} · ${gl.getParameter(gl.VERSION)}`
   }
 
   bindInput() {
@@ -273,8 +277,9 @@ class Gallery {
     it.loading = true
     try {
       it.photoBmp = await loadBitmap(it.photo)
+      const depthPath = (DEPTH_SET !== 'da' && it[`depth-${DEPTH_SET}`]) || it.depth
       try {
-        it.depthBmp = await loadBitmap(it.depth)
+        it.depthBmp = await loadBitmap(depthPath)
       }
       catch (err) {
         it.depthMissing = true

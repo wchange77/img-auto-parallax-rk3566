@@ -1,24 +1,79 @@
 #!/usr/bin/env node
-// Batch depth maps for the gallery: photos/*.jpg -> depths/*.depth.png
-// Same pipeline as tools/run_depth.mjs (Depth Anything V2 Small, q4f16, 518 long side,
-// multiple-of-14 input, ImageNet norm, auto-range nearness, 128 gray levels).
-import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+// Batch depth maps: photos/*.jpg -> <out>/*.depth.png
+//
+//   node tools/batch_depth.mjs                      # Depth Anything V2 Small, 518 long side
+//   node tools/batch_depth.mjs 518 256              # explicit long side + gray levels
+//   node tools/batch_depth.mjs --model zip          # ZipDepth base (448x256, unit norm)
+//   node tools/batch_depth.mjs --model zip --out gallery/depths-zip
+//
+// Both models write the same format: 8-bit gray, near = bright, N levels, model output size.
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as ort from 'onnxruntime-node'
 import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
 
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+
+const MODELS = {
+  // Depth Anything V2 Small, aspect-following input on a multiple of 14
+  da: {
+    file: join(ROOT, 'models/depth-anything-v2-small-q4f16.onnx'),
+    input: 'pixel_values',
+    output: 'predicted_depth',
+    norm: 'imagenet',
+    multiple: 14,
+    longSide: 518,
+  },
+  // ZipDepth npu variant (unfold-free upsampling, the one the 2d3d SDK ships)
+  'zip-npu': {
+    file: join(ROOT, 'models/zipdepth_448x256_embed.onnx'),
+    input: 'image',
+    output: 'depth',
+    norm: 'unit',
+    fixed: [448, 256],
+    longSide: 448,
+  },
+  // ZipDepth base with the convex/unfold head ("best accuracy" per its README)
+  'zip-unfold': {
+    file: join(ROOT, 'models/zipdepth_unfold_512x288_embed.onnx'),
+    input: 'image',
+    output: 'depth',
+    norm: 'unit',
+    fixed: [512, 288],
+    longSide: 512,
+  },
+  // ZipDepth base (ECCV 2026, 6.1M params, distilled from Depth Anything V2 Large)
+  zip: {
+    file: join(ROOT, 'models/zipdepth_448x256_embed.onnx'),
+    input: 'image',
+    output: 'depth',
+    norm: 'unit',
+    fixed: [448, 256], // W, H
+    longSide: 448,
+  },
+}
+
+const argv = process.argv.slice(2)
+const flag = (name, dflt) => {
+  const i = argv.indexOf(`--${name}`)
+  return i >= 0 ? argv[i + 1] : dflt
+}
+const positional = argv.filter((a, i) => !a.startsWith('--') && !(i > 0 && argv[i - 1].startsWith('--')))
+const modelKey = flag('model', 'da')
+const model = MODELS[modelKey]
+if (!model)
+  throw new Error(`unknown --model ${modelKey}, expected ${Object.keys(MODELS).join('|')}`)
+
+const RES = Number(flag('resolution', positional[0] ?? model.longSide))
+const LEVELS = Number(flag('levels', positional[1] ?? 256))
+const OUT_DIR = flag('out', join(ROOT, modelKey === 'da' ? 'gallery/depths' : `gallery/depths-${modelKey}`))
+const PHOTOS = flag('photos', join(ROOT, 'gallery/photos'))
 const mean = [0.485, 0.456, 0.406]
 const std = [0.229, 0.224, 0.225]
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const PHOTOS = join(ROOT, 'gallery/photos')
-const DEPTHS = join(ROOT, 'gallery/depths')
-const MODEL = join(ROOT, 'models/depth-anything-v2-small-q4f16.onnx')
-const RES = Number(process.argv[2] ?? 518)
-const LEVELS = Number(process.argv[3] ?? 128)
 
-mkdirSync(DEPTHS, { recursive: true })
+mkdirSync(OUT_DIR, { recursive: true })
 
 function resize(src, sw, sh, dw, dh) {
   const out = new Uint8ClampedArray(dw * dh * 4)
@@ -44,33 +99,40 @@ function resize(src, sw, sh, dw, dh) {
   return out
 }
 
-const session = await ort.InferenceSession.create(MODEL, {
+function inputSize(w, h) {
+  if (model.fixed)
+    return model.fixed
+  const scale = RES / Math.max(w, h)
+  const snap = v => Math.max(model.multiple, Math.round((v * scale) / model.multiple) * model.multiple)
+  return [snap(w), snap(h)]
+}
+
+const session = await ort.InferenceSession.create(model.file, {
   executionProviders: ['cpu'],
   graphOptimizationLevel: 'all',
 })
-const inputName = session.inputNames[0]
 const files = readdirSync(PHOTOS).filter(f => /\.jpe?g$/i.test(f)).sort()
 let done = 0
 const t0 = performance.now()
 
 for (const f of files) {
-  const out = join(DEPTHS, basename(f, extname(f)) + '.depth.png')
+  const out = join(OUT_DIR, basename(f, extname(f)) + '.depth.png')
   const img = jpeg.decode(readFileSync(join(PHOTOS, f)), { useTArray: true, formatAsRGBA: true })
-  const scale = RES / Math.max(img.width, img.height)
-  const snap = v => Math.max(14, Math.round((v * scale) / 14) * 14)
-  const W = snap(img.width)
-  const H = snap(img.height)
+  const [W, H] = inputSize(img.width, img.height)
   const rgba = resize(img.data, img.width, img.height, W, H)
   const px = W * H
   const nchw = new Float32Array(px * 3)
   for (let c = 0; c < 3; c++) {
-    const m = mean[c]; const s = std[c]
-    for (let i = 0; i < px; i++) nchw[c * px + i] = (rgba[i * 4 + c] / 255 - m) / s
+    const m = model.norm === 'imagenet' ? mean[c] : 0
+    const s = model.norm === 'imagenet' ? std[c] : 1
+    for (let i = 0; i < px; i++)
+      nchw[c * px + i] = (rgba[i * 4 + c] / 255 - m) / s
   }
-  const t = await session.run({ [inputName]: new ort.Tensor('float32', nchw, [1, 3, H, W]) })
-  const raw = t[session.outputNames[0]].data
-  const dims = t[session.outputNames[0]].dims
-  const ow = dims[dims.length - 1]; const oh = dims[dims.length - 2]
+  const t = await session.run({ [model.input]: new ort.Tensor('float32', nchw, [1, 3, H, W]) })
+  const raw = t[model.output].data
+  const dims = t[model.output].dims
+  const ow = dims[dims.length - 1]
+  const oh = dims[dims.length - 2]
   let lo = Infinity; let hi = -Infinity
   for (let i = 0; i < raw.length; i++) { const v = raw[i]; if (v < lo) lo = v; if (v > hi) hi = v }
   const span = hi - lo
@@ -85,6 +147,6 @@ for (const f of files) {
   png.data = buf
   writeFileSync(out, PNG.sync.write(png, { colorType: 0, inputColorType: 6, deflateLevel: 9 }))
   done++
-  process.stdout.write(`[${done}/${files.length}] ${f} ${img.width}x${img.height} -> ${ow}x${oh}\n`)
+  process.stdout.write(`[${done}/${files.length}] ${f} ${img.width}x${img.height} -> ${ow}x${oh} raw[${lo.toFixed(2)},${hi.toFixed(2)}]\n`)
 }
-console.log(`done ${done} in ${((performance.now() - t0) / 1000).toFixed(1)}s`)
+console.log(`${modelKey}: ${done} maps in ${((performance.now() - t0) / 1000).toFixed(1)}s -> ${OUT_DIR}`)
