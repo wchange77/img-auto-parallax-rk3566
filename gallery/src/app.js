@@ -17,8 +17,8 @@ const SHOT = params.get('shot') === '1'
 const DIAG = params.get('diag') === '1' || SHOT
 const FORCED_PX = params.get('px') === null ? null : num('px', 0)
 const FORCED_PY = params.get('py') === null ? null : num('py', 0)
-const START_STRENGTH = num('strength', 0.03)
-const START_FOCUS = num('focus', 0.35)
+const START_STRENGTH = num('strength', 0.04)
+const START_FOCUS = num('focus', 0.0)   // 0 = the farthest pixel barely moves: objects move, background stays
 const START_JUMP = num('jump', 0.08)
 const HOLE = params.get('hole') !== '0'
 const SNAP = params.get('snap') !== '0'
@@ -28,7 +28,9 @@ const DEPTH_SET = params.get('depth') ?? 'da'
 // ?warp=mlbw swaps the ray-march hole filling for the learned two-layer shift map
 // mlbw is the default: same 60 fps, and it stops the "ghost behind the subject" smear.
 // ?warp=march falls back to the ray-march estimate; a failed model load falls back too.
-const WARP_MODE = params.get('warp') === 'march' ? 'march' : 'mlbw'
+// Displacement is always depth-driven (like upstream parallax.wgsl). `fill` picks what to
+// put in the pixels the motion revealed: the mlbw student (default) or the old heuristic.
+const WARP_MODE = params.get('fill') === 'march' || params.get('warp') === 'march' ? 'march' : 'mlbw'
 const SHIFT_SCALE = num('mscale', 0.35)
 
 const MAX_PREPARED = 12 // cards keeping colour + nearness textures on the GPU

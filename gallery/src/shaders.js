@@ -198,6 +198,24 @@ vec3 holeColour(vec2 s, float bg, vec2 o) {
   return weight > 0.0 ? sum / weight : colour(s);
 }
 
+// The mlbw student predicts two *background continuation* layers (shift + blend logit each).
+// It is used here ONLY where a pixel was hidden in the photo — the displacement itself stays
+// depth-driven, exactly as upstream: parallax.wgsl moves pixels by (nearness - focus), and the
+// row-flow / mlbw network fills what the motion revealed.
+vec3 learnedFill(vec2 uv) {
+  vec4 sh = texture(uShift, uv);
+  float s0 = (sh.r * 2.0 - 1.0) * uShiftRange;
+  float s1 = (sh.g * 2.0 - 1.0) * uShiftRange;
+  float l0 = (sh.b * 2.0 - 1.0) * uLogitRange;
+  float l1 = (sh.a * 2.0 - 1.0) * uLogitRange;
+  float dir = uPointer.x * uShiftScale;
+  vec2 uv0 = clamp(uv + vec2(s0 * dir / 192.0, 0.0), vec2(0.0), vec2(1.0));
+  vec2 uv1 = clamp(uv + vec2(s1 * dir / 192.0, 0.0), vec2(0.0), vec2(1.0));
+  float w0 = exp(clamp(l0 - max(l0, l1), -20.0, 0.0));
+  float w1 = exp(clamp(l1 - max(l0, l1), -20.0, 0.0));
+  return (colour(uv0) * w0 + colour(uv1) * w1) / max(1e-5, w0 + w1);
+}
+
 void main() {
   if (vUV.x < 0.0 || vUV.x > 1.0 || vUV.y < 0.0 || vUV.y > 1.0) discard;
 
@@ -209,21 +227,6 @@ void main() {
   vec3 rgb;
   if (uView > 0.5) {
     rgb = vec3(nearness(uv));
-  } else if (uHasShift > 0.5) {
-    // learned two-layer warp (mlbw student): the network predicts a horizontal shift and a
-    // blend logit per layer, so revealed background is stretched from real content instead
-    // of being invented by a neighbourhood average.
-    vec4 sh = texture(uShift, uv);
-    float s0 = (sh.r * 2.0 - 1.0) * uShiftRange;
-    float s1 = (sh.g * 2.0 - 1.0) * uShiftRange;
-    float l0 = (sh.b * 2.0 - 1.0) * uLogitRange;
-    float l1 = (sh.a * 2.0 - 1.0) * uLogitRange;
-    float dir = uPointer.x * uShiftScale;
-    vec2 uv0 = clamp(uv + vec2(s0 * dir / 192.0, 0.0), vec2(0.0), vec2(1.0));
-    vec2 uv1 = clamp(uv + vec2(s1 * dir / 192.0, 0.0), vec2(0.0), vec2(1.0));
-    float w0 = exp(clamp(l0 - max(l0, l1), -20.0, 0.0));
-    float w1 = exp(clamp(l1 - max(l0, l1), -20.0, 0.0));
-    rgb = (colour(uv0) * w0 + colour(uv1) * w1) / max(1e-5, w0 + w1);
   } else if (uHasDepth < 0.5) {
     rgb = colour(uv);
   } else {
@@ -248,10 +251,12 @@ void main() {
           float diff = n - h;
           if (diff >= 0.0) {
             if (uHole > 0.5 && n - prevN > uJump) {
-              // hidden behind a nearer surface in the photo: refill from the background
+              // hidden behind a nearer surface in the photo: mlbw continues the background,
+              // the heuristic neighbourhood average is only the fallback
               vec2 away = (prevS - s) * uTexSize;
               float len = max(length(away), 1e-4);
-              rgb = holeColour(prevS + away / len * 2.0 / uTexSize, prevN, o);
+              vec2 holeAt = prevS + away / len * 2.0 / uTexSize;
+              rgb = uHasShift > 0.5 ? learnedFill(holeAt) : holeColour(holeAt, prevN, o);
             } else {
               float t = prevDiff / (prevDiff - diff);
               rgb = colour(mix(prevS, s, t));
