@@ -32,6 +32,7 @@ const DEPTH_SET = params.get('depth') ?? 'da'
 // put in the pixels the motion revealed: the mlbw student (default) or the old heuristic.
 const WARP_MODE = params.get('fill') === 'march' || params.get('warp') === 'march' ? 'march' : 'mlbw'
 const SHIFT_SCALE = num('mscale', 0.35)
+const RAIL_ON = params.get('rail') !== '0'   // right-hand strip with all 40 photos
 
 const MAX_PREPARED = 12 // cards keeping colour + nearness textures on the GPU
 const MAX_BITMAPS = 18 // decoded ImageBitmaps kept for re-preparing
@@ -159,12 +160,14 @@ class Gallery {
     this.diag = null
     this.bench = { seconds: num('bench', 0), samples: [] }
     this.shiftReady = false
+    this.railW = 0
 
     document.body.dataset.state = 'boot'
     this.gl = createContext(canvas)
     this.nearFormat = pickNearFormat(this.gl)
     this.initGL()
     this.bindInput()
+    this.buildRail()
     this.resize()
     if (DIAG)
       this.initDiag()
@@ -299,11 +302,72 @@ class Gallery {
     }
   }
 
+  /* ------------------------------------------------------------------ rail */
+
+  buildRail() {
+    this.railEl = document.getElementById('rail')
+    if (!RAIL_ON || !this.railEl) {
+      this.railEl = null
+      return
+    }
+    const frag = document.createDocumentFragment()
+    this.railButtons = this.items.map((it, i) => {
+      const b = document.createElement('button')
+      b.title = `${i + 1}. ${it.name}`
+      const img = document.createElement('img')
+      img.src = `thumbs/${it.name}.jpg`
+      img.alt = it.name
+      img.loading = 'lazy'
+      img.decoding = 'async'
+      const num2 = document.createElement('span')
+      num2.textContent = String(i + 1)
+      b.append(img, num2)
+      b.addEventListener('click', () => this.jumpTo(i))
+      frag.appendChild(b)
+      return b
+    })
+    this.railEl.appendChild(frag)
+    this.railW = this.railEl.getBoundingClientRect().width || 128
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 't' || e.key === 'T') {
+        this.railEl.classList.toggle('hidden')
+        this.railW = this.railEl.classList.contains('hidden') ? 0 : (this.railEl.getBoundingClientRect().width || 128)
+        this.resize()
+      }
+    })
+  }
+
+  jumpTo(i) {
+    const n = this.n
+    let d = (i - this.index) % n
+    if (d > n / 2) d -= n
+    if (d < -n / 2) d += n
+    this.auto = false
+    this.target += d
+    this.kick(Math.sign(d) || 1)
+  }
+
+  markRail() {
+    if (!this.railButtons || this.railMarked === this.index)
+      return
+    this.railMarked = this.index
+    for (let i = 0; i < this.railButtons.length; i++)
+      this.railButtons[i].classList.toggle('active', i === this.index)
+    const active = this.railButtons[this.index]
+    if (active && this.railEl)
+      active.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
+
   /* ------------------------------------------------------------- viewport math */
+
+  /** Canvas width available to the cards (the rail sits on the right). */
+  viewW() {
+    return Math.max(200, this.W - (this.railW ? this.railW * Math.min(window.devicePixelRatio || 1, 2) : 0))
+  }
 
   sizeOf(slot) {
     const it = this.items[wrapIndex(slot, this.n)]
-    return cardSize(it, { w: this.W, h: this.H }, BOX)
+    return cardSize(it, { w: this.viewW(), h: this.H }, BOX)
   }
 
   layout(slot) {
@@ -311,7 +375,7 @@ class Gallery {
       cam: this.cam,
       slot,
       n: this.n,
-      viewport: { w: this.W, h: this.H },
+      viewport: { w: this.viewW(), h: this.H },
       gutter: GUTTER,
       sizeOf: s => this.sizeOf(s),
     })
@@ -669,6 +733,7 @@ class Gallery {
     this.request(this.index, 2)
     this.processQueue(this.budget)
     this.render()
+    this.markRail()
     this.updateHud()
     this.updateDiag()
     requestAnimationFrame(t => this.frame(t))
